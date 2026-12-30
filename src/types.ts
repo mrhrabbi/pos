@@ -8,6 +8,24 @@ export type CategoryId =
   | 'beverage'
   | 'daily';
 
+export type BrandId =
+  | 'local'
+  | 'pran'
+  | 'radhuni'
+  | 'aci_pure'
+  | 'fresh'
+  | 'teer'
+  | 'rupchanda'
+  | 'aarong'
+  | 'ispahani'
+  | 'bashundhara'
+  | 'olympic'
+  | 'marks'
+  | 'diploma'
+  | 'dano'
+  | 'maggi'
+  | 'unilever';
+
 export type ArtworkKey =
   | 'flour'
   | 'sugar'
@@ -29,8 +47,11 @@ export interface Product {
   id: string;
   nameBn: string;
   nameEn: string;
+  brandId?: BrandId;
   category: Exclude<CategoryId, 'all'>;
+  costPrice: number;
   price: number;
+  barcode: string;
   unitBn: string;
   unitEn: string;
   stock: number;
@@ -51,6 +72,7 @@ export interface SaleItem {
   nameEn: string;
   unitBn: string;
   unitEn: string;
+  costPrice?: number;
   price: number;
   quantity: number;
 }
@@ -59,6 +81,7 @@ export interface SaleRecord {
   id: string;
   invoiceNo: string;
   createdAt: string;
+  cashierName?: string;
   items: SaleItem[];
   subtotal: number;
   discount: number;

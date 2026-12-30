@@ -24,15 +24,22 @@ export function SalesView({ lang, sales, onSelectSale }: SalesViewProps) {
   const summary = useMemo(() => {
     let totalAmount = 0;
     let totalDue = 0;
+    let totalProfit = 0;
     for (const s of sales) {
       totalAmount += s.total;
+      let cost = 0;
+      for (const item of s.items) {
+        cost += (item.costPrice ?? item.price) * item.quantity;
+      }
+      totalProfit += s.total - cost;
+
       if (s.paymentMethod === 'due') {
         totalDue += s.total;
       } else if (s.paymentMethod === 'cash' && s.received < s.total) {
         totalDue += s.total - s.received;
       }
     }
-    return { totalAmount, totalDue, count: sales.length };
+    return { totalAmount, totalDue, totalProfit, count: sales.length };
   }, [sales]);
 
   const filtered = useMemo(() => {
@@ -55,20 +62,28 @@ export function SalesView({ lang, sales, onSelectSale }: SalesViewProps) {
 
   return (
     <div className="pb-20 px-3 pt-3 space-y-3">
-      <div className="grid grid-cols-2 gap-2.5">
-        <div className="bg-white border border-[#E2E5DF] rounded-2xl p-3.5">
-          <p className="text-[12.5px] text-[#5B655F] font-medium">
+      <div className="grid grid-cols-3 gap-2">
+        <div className="bg-white border border-[#E2E5DF] rounded-2xl p-3">
+          <p className="text-[11.5px] text-[#5B655F] font-medium truncate">
             {t.todaySales}
           </p>
-          <p className="mt-1 text-[23px] leading-tight font-bold text-[#0B6B46] tabular-nums">
+          <p className="mt-1 text-[18px] leading-tight font-bold text-[#0B6B46] tabular-nums truncate">
             {formatCurrency(summary.totalAmount, lang)}
           </p>
         </div>
-        <div className="bg-white border border-[#E2E5DF] rounded-2xl p-3.5">
-          <p className="text-[12.5px] text-[#5B655F] font-medium">
+        <div className="bg-white border border-[#E2E5DF] rounded-2xl p-3">
+          <p className="text-[11.5px] text-[#5B655F] font-medium truncate">
+            {t.totalProfit}
+          </p>
+          <p className="mt-1 text-[18px] leading-tight font-bold text-[#111814] tabular-nums truncate">
+            {formatCurrency(summary.totalProfit, lang)}
+          </p>
+        </div>
+        <div className="bg-white border border-[#E2E5DF] rounded-2xl p-3">
+          <p className="text-[11.5px] text-[#5B655F] font-medium truncate">
             {t.totalOrders}
           </p>
-          <p className="mt-1 text-[23px] leading-tight font-bold text-[#111814] tabular-nums">
+          <p className="mt-1 text-[18px] leading-tight font-bold text-[#111814] tabular-nums truncate">
             {t.ordersCount(summary.count)}
           </p>
         </div>
@@ -148,6 +163,12 @@ export function SalesView({ lang, sales, onSelectSale }: SalesViewProps) {
                     >
                       {getPaymentLabel(sale.paymentMethod, lang)}
                     </span>
+                    {sale.cashierName && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span>{sale.cashierName}</span>
+                      </>
+                    )}
                   </p>
                 </div>
 

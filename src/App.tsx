@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ArrowRight, LogOut, ShoppingBag } from 'lucide-react';
+import { BarcodeScannerModal } from './components/BarcodeScannerModal';
 import { BottomNav } from './components/BottomNav';
 import { BrandLogo } from './components/BrandLogo';
 import { CartSheet } from './components/CartSheet';
@@ -9,7 +10,8 @@ import { LoginView } from './components/LoginView';
 import { PosGridView } from './components/PosGridView';
 import { ReceiptModal } from './components/ReceiptModal';
 import { SalesView } from './components/SalesView';
-import { INITIAL_PRODUCTS } from './data/products';
+import { INITIAL_PRODUCTS, normalizeStoredProducts } from './data/products';
+import { useBarcodeScanner } from './hooks/useBarcodeScanner';
 import { STRINGS, formatCurrency } from './i18n';
 import type {
   AppTab,
@@ -19,9 +21,11 @@ import type {
   Product,
   SaleRecord,
 } from './types';
+import { playScanBeep } from './utils/audio';
 
 const KEYS = {
   auth: 'mir_store_auth_session',
+  user: 'mir_store_auth_user',
   lang: 'mir_store_lang',
   products: 'mir_store_products_v1',
   sales: 'mir_store_sales_v1',
@@ -56,9 +60,22 @@ export function App() {
     }
   });
 
-  const [products, setProducts] = useState<Product[]>(() =>
-    readStorage<Product[]>(KEYS.products, INITIAL_PRODUCTS)
-  );
+  const [currentUser, setCurrentUser] = useState<string>(() => {
+    try {
+      return sessionStorage.getItem(KEYS.user) || 'admin';
+    } catch {
+      return 'admin';
+    }
+  });
+
+  const [products, setProducts] = useState<Product[]>(() => {
+    const stored = readStorage<Partial<Product>[] | null>(KEYS.products, null);
+    if (!stored || !Array.isArray(stored) || stored.length === 0) {
+      return INITIAL_PRODUCTS;
+    }
+    return normalizeStoredProducts(stored);
+  });
+
   const [sales, setSales] = useState<SaleRecord[]>(() =>
     readStorage<SaleRecord[]>(KEYS.sales, [])
   );
@@ -69,6 +86,7 @@ export function App() {
   const [activeTab, setActiveTab] = useState<AppTab>('pos');
   const [cartQuantities, setCartQuantities] = useState<Record<string, number>>({});
   const [cartOpen, setCartOpen] = useState(false);
+  const [cameraScanOpen, setCameraScanOpen] = useState(false);
   const [activeReceipt, setActiveReceipt] = useState<{
     sale: SaleRecord;
     isNew: boolean;
@@ -112,9 +130,47 @@ export function App() {
 
   useEffect(() => {
     if (!toast) return;
-    const timer = window.setTimeout(() => setToast(null), 2000);
+    const timer = window.setTimeout(() => setToast(null), 2200);
     return () => window.clearTimeout(timer);
   }, [toast]);
+
+  const handleBarcodeLookup = useCallback(
+    (rawCode: string) => {
+      const code = rawCode.trim();
+      if (!code) return;
+      const found = products.find(
+        (p) => p.barcode.trim().toLowerCase() === code.toLowerCase()
+      );
+      if (!found) {
+        playScanBeep(false);
+        setToast(t.barcodeNotFound(code));
+        return;
+      }
+      const name = lang === 'bn' ? found.nameBn : found.nameEn;
+      if (found.stock <= 0) {
+        playScanBeep(false);
+        setToast(t.barcodeOutOfStock(name));
+        return;
+      }
+      playScanBeep(true);
+      setCartQuantities((prev) => ({
+        ...prev,
+        [found.id]: (prev[found.id] ?? 0) + 1,
+      }));
+      setToast(t.barcodeAdded(name));
+    },
+    [products, lang, t]
+  );
+
+  const scanner = useBarcodeScanner({
+    enabled:
+      isAuthenticated &&
+      activeTab === 'pos' &&
+      !cartOpen &&
+      !cameraScanOpen &&
+      !activeReceipt,
+    onScan: handleBarcodeLookup,
+  });
 
   const cartItems = useMemo<CartItem[]>(() => {
     const list: CartItem[] = [];
@@ -141,22 +197,27 @@ export function App() {
     [cartItems]
   );
 
-  const handleLogin = () => {
+  const handleLogin = (username: string) => {
+    const cleanUser = username.trim() || 'admin';
     try {
       sessionStorage.setItem(KEYS.auth, '1');
+      sessionStorage.setItem(KEYS.user, cleanUser);
     } catch {
       // Ignore
     }
+    setCurrentUser(cleanUser);
     setIsAuthenticated(true);
   };
 
   const handleLogout = () => {
     try {
       sessionStorage.removeItem(KEYS.auth);
+      sessionStorage.removeItem(KEYS.user);
     } catch {
       // Ignore
     }
     setCartOpen(false);
+    setCameraScanOpen(false);
     setActiveReceipt(null);
     setIsAuthenticated(false);
   };
@@ -210,12 +271,14 @@ export function App() {
       id: `s-${Date.now()}`,
       invoiceNo: `#MS-${invoiceSeq}`,
       createdAt: new Date().toISOString(),
+      cashierName: currentUser,
       items: cartItems.map(({ product, quantity }) => ({
         productId: product.id,
         nameBn: product.nameBn,
         nameEn: product.nameEn,
         unitBn: product.unitBn,
         unitEn: product.unitEn,
+        costPrice: product.costPrice,
         price: product.price,
         quantity,
       })),
@@ -300,8 +363,15 @@ export function App() {
             {activeTab === 'pos' && (
               <PosGridView
                 lang={lang}
+                currentUser={currentUser}
                 products={products}
                 cartQuantities={cartQuantities}
+                scannerConnected={scanner.isConnected}
+                scannerDeviceName={scanner.lastDeviceName}
+                webHidSupported={scanner.webHidSupported}
+                onConnectScanner={() => void scanner.connectUsbScanner()}
+                onBarcodeSubmit={handleBarcodeLookup}
+                onOpenCameraScanner={() => setCameraScanOpen(true)}
                 onIncrement={handleIncrement}
                 onDecrement={handleDecrement}
                 hasCartItems={cartCount > 0}
@@ -369,6 +439,17 @@ export function App() {
             />
           )}
 
+          {cameraScanOpen && (
+            <BarcodeScannerModal
+              lang={lang}
+              onClose={() => setCameraScanOpen(false)}
+              onDetected={(code) => {
+                setCameraScanOpen(false);
+                handleBarcodeLookup(code);
+              }}
+            />
+          )}
+
           {activeReceipt && (
             <ReceiptModal
               lang={lang}
@@ -381,7 +462,7 @@ export function App() {
           {toast && (
             <div
               role="status"
-              className="fixed top-[62px] left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-xl bg-[#111814] text-white text-[13px] font-semibold shadow-md whitespace-nowrap animate-fade-in no-print"
+              className="fixed top-[62px] left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-xl bg-[#111814] text-white text-[13px] font-semibold shadow-md whitespace-nowrap max-w-[90vw] truncate animate-fade-in no-print"
             >
               {toast}
             </div>

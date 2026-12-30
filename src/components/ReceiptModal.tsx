@@ -1,4 +1,5 @@
-import { CheckCircle2, Printer, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Check, CheckCircle2, Copy, Printer, X } from 'lucide-react';
 import {
   STRINGS,
   formatCurrency,
@@ -7,6 +8,8 @@ import {
   toLocalDigits,
 } from '../i18n';
 import type { Language, SaleRecord } from '../types';
+import { BarcodeSvg } from './BarcodeSvg';
+import { BrandLogo } from './BrandLogo';
 
 interface ReceiptModalProps {
   lang: Language;
@@ -22,10 +25,56 @@ export function ReceiptModal({
   onClose,
 }: ReceiptModalProps) {
   const t = STRINGS[lang];
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    document.body.dataset.printMode = 'receipt';
+    return () => {
+      delete document.body.dataset.printMode;
+    };
+  }, []);
+
+  const totalQty = sale.items.reduce((sum, i) => sum + i.quantity, 0);
+  const barcodeValue = sale.invoiceNo.replace('#', '');
+
+  const handlePrint = () => {
+    document.body.dataset.printMode = 'receipt';
+    window.print();
+  };
+
+  const handleCopy = async () => {
+    const lines = [
+      `${t.storeName} — ${t.cashMemo}`,
+      `${t.invoice}: ${toLocalDigits(sale.invoiceNo, lang)}`,
+      `${t.date}: ${formatDateTime(sale.createdAt, lang)}`,
+      ...(sale.cashierName ? [`${t.cashier}: ${sale.cashierName}`] : []),
+      ...(sale.customerName ? [`${t.customer}: ${sale.customerName}`] : []),
+      `${t.payment}: ${getPaymentLabel(sale.paymentMethod, lang)}`,
+      '------------------------',
+      ...sale.items.map((item) => {
+        const name = lang === 'bn' ? item.nameBn : item.nameEn;
+        return `${name} (${toLocalDigits(item.quantity, lang)} × ${toLocalDigits(item.price, lang)}) = ${formatCurrency(item.price * item.quantity, lang)}`;
+      }),
+      '------------------------',
+      `${t.subtotal}: ${formatCurrency(sale.subtotal, lang)}`,
+      ...(sale.discount > 0
+        ? [`${t.discount}: -${formatCurrency(sale.discount, lang)}`]
+        : []),
+      `${t.grandTotal}: ${formatCurrency(sale.total, lang)}`,
+      t.thankYou,
+    ];
+    try {
+      await navigator.clipboard.writeText(lines.join('\n'));
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1800);
+    } catch {
+      // Ignore clipboard failures
+    }
+  };
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center p-3.5"
       role="dialog"
       aria-modal="true"
       aria-label={t.cashMemo}
@@ -34,11 +83,11 @@ export function ReceiptModal({
         type="button"
         aria-label={t.close}
         onClick={onClose}
-        className="absolute inset-0 bg-black/50 backdrop-blur-[1.5px] animate-fade-in no-print"
+        className="absolute inset-0 bg-black/55 backdrop-blur-[1.5px] animate-fade-in no-print"
       />
 
-      <div className="relative w-full max-w-[360px] max-h-[90dvh] bg-white rounded-2xl shadow-xl flex flex-col overflow-hidden">
-        <div className="flex items-center justify-between px-4 pt-3 pb-1 no-print">
+      <div className="relative w-full max-w-[376px] max-h-[92dvh] bg-white rounded-2xl shadow-2xl flex flex-col overflow-hidden">
+        <div className="flex items-center justify-between px-4 pt-3 pb-2 border-b border-[#ECEFE9] no-print">
           {isNewSale ? (
             <div className="flex items-center gap-1.5 text-[13.5px] font-semibold text-[#0B6B46]">
               <CheckCircle2 className="w-4 h-4" />
@@ -61,60 +110,89 @@ export function ReceiptModal({
 
         <div
           id="receipt-print-area"
-          className="flex-1 overflow-y-auto px-5 py-3 text-[#111814]"
+          className="flex-1 overflow-y-auto px-5 py-4 text-[#111814] bg-white"
         >
-          <div className="text-center pb-3 border-b border-dashed border-[#CBD2CC]">
-            <h2 className="text-[21px] font-bold leading-tight">{t.storeName}</h2>
-            <p className="text-[12.5px] text-[#5B655F] mt-0.5">{t.cashMemo}</p>
+          <div className="flex flex-col items-center text-center pb-3 border-b-2 border-[#111814]">
+            <BrandLogo className="w-10 h-10 mb-1.5" />
+            <h2 className="text-[22px] font-bold leading-tight tracking-tight">
+              {t.storeName}
+            </h2>
+            <p className="text-[11.5px] text-[#4A554E] mt-0.5">
+              {t.storeAddress}
+            </p>
+            <p className="text-[11.5px] text-[#4A554E] tabular-nums">
+              {t.storePhone}
+            </p>
+            <p className="mt-2 pt-1.5 border-t border-dashed border-[#CBD2CC] w-full text-[12px] font-bold tracking-wide text-[#111814]">
+              {t.cashMemo}
+            </p>
           </div>
 
-          <div className="py-2.5 text-[12.5px] space-y-1 border-b border-dashed border-[#CBD2CC]">
-            <div className="flex justify-between">
-              <span className="text-[#5B655F]">{t.invoice}</span>
-              <span className="font-semibold tabular-nums">
+          <div className="py-2.5 grid grid-cols-2 gap-x-3 gap-y-1.5 text-[12px] border-b border-dashed border-[#BFC7C1]">
+            <div>
+              <span className="text-[#626C66]">{t.invoice}: </span>
+              <span className="font-bold tabular-nums">
                 {toLocalDigits(sale.invoiceNo, lang)}
               </span>
             </div>
-            <div className="flex justify-between">
-              <span className="text-[#5B655F]">{t.date}</span>
-              <span className="tabular-nums">
-                {formatDateTime(sale.createdAt, lang)}
-              </span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-[#5B655F]">{t.payment}</span>
-              <span className="font-semibold">
+            <div className="text-right">
+              <span className="text-[#626C66]">{t.payment}: </span>
+              <span className="font-bold">
                 {getPaymentLabel(sale.paymentMethod, lang)}
               </span>
             </div>
+            <div className="col-span-2">
+              <span className="text-[#626C66]">{t.date}: </span>
+              <span className="tabular-nums font-medium">
+                {formatDateTime(sale.createdAt, lang)}
+              </span>
+            </div>
+            {sale.cashierName && (
+              <div>
+                <span className="text-[#626C66]">{t.cashier}: </span>
+                <span className="font-semibold">{sale.cashierName}</span>
+              </div>
+            )}
             {sale.customerName && (
-              <div className="flex justify-between">
-                <span className="text-[#5B655F]">{t.customer}</span>
+              <div className={sale.cashierName ? 'text-right' : 'col-span-2'}>
+                <span className="text-[#626C66]">{t.customer}: </span>
                 <span className="font-semibold">{sale.customerName}</span>
               </div>
             )}
           </div>
 
-          <div className="py-2.5 border-b border-dashed border-[#CBD2CC]">
-            <div className="grid grid-cols-[1fr_auto_auto] gap-2 text-[11.5px] font-semibold text-[#5B655F] pb-1.5">
+          <div className="py-2.5 border-b border-dashed border-[#BFC7C1]">
+            <div className="grid grid-cols-[18px_1fr_auto_auto] gap-1.5 text-[11px] font-bold text-[#4A554E] pb-1.5 border-b border-[#E6E9E4]">
+              <span>#</span>
               <span>{t.item}</span>
               <span className="text-right w-14">{t.qty}</span>
               <span className="text-right w-16">{t.amount}</span>
             </div>
-            <div className="space-y-1.5 text-[13px]">
-              {sale.items.map((item) => {
+            <div className="divide-y divide-[#F1F3EF]">
+              {sale.items.map((item, idx) => {
                 const name = lang === 'bn' ? item.nameBn : item.nameEn;
+                const unit = lang === 'bn' ? item.unitBn : item.unitEn;
                 return (
                   <div
                     key={item.productId}
-                    className="grid grid-cols-[1fr_auto_auto] gap-2 items-baseline"
+                    className="py-1.5 grid grid-cols-[18px_1fr_auto_auto] gap-1.5 items-baseline text-[12.5px]"
                   >
-                    <span className="truncate">{name}</span>
-                    <span className="text-right w-14 tabular-nums text-[#525D56]">
-                      {toLocalDigits(item.quantity, lang)} ×{' '}
+                    <span className="text-[11px] text-[#626C66] tabular-nums">
+                      {toLocalDigits(idx + 1, lang)}
+                    </span>
+                    <div className="min-w-0">
+                      <p className="font-semibold leading-tight truncate">
+                        {name}
+                      </p>
+                      <p className="text-[10.5px] text-[#6B756F] leading-tight">
+                        {unit}
+                      </p>
+                    </div>
+                    <span className="text-right w-14 tabular-nums text-[11.5px] text-[#4A554E]">
+                      {toLocalDigits(item.quantity, lang)}×
                       {toLocalDigits(item.price, lang)}
                     </span>
-                    <span className="text-right w-16 font-semibold tabular-nums">
+                    <span className="text-right w-16 font-bold tabular-nums">
                       {formatCurrency(item.price * item.quantity, lang)}
                     </span>
                   </div>
@@ -123,37 +201,45 @@ export function ReceiptModal({
             </div>
           </div>
 
-          <div className="py-2.5 text-[13px] space-y-1">
+          <div className="py-2.5 text-[12.5px] space-y-1">
+            <div className="flex justify-between text-[#525D56]">
+              <span>{t.totalItemsLabel}</span>
+              <span className="tabular-nums font-medium">
+                {toLocalDigits(totalQty, lang)}
+              </span>
+            </div>
             <div className="flex justify-between text-[#525D56]">
               <span>{t.subtotal}</span>
-              <span className="tabular-nums">
+              <span className="tabular-nums font-medium">
                 {formatCurrency(sale.subtotal, lang)}
               </span>
             </div>
             {sale.discount > 0 && (
               <div className="flex justify-between text-[#525D56]">
                 <span>{t.discount}</span>
-                <span className="tabular-nums">
+                <span className="tabular-nums font-medium text-[#B42318]">
                   −{formatCurrency(sale.discount, lang)}
                 </span>
               </div>
             )}
-            <div className="flex justify-between text-[16px] font-bold pt-1">
+
+            <div className="flex justify-between items-baseline text-[17px] font-bold py-1.5 my-1 border-y border-[#111814]">
               <span>{t.grandTotal}</span>
               <span className="tabular-nums">
                 {formatCurrency(sale.total, lang)}
               </span>
             </div>
+
             {sale.paymentMethod === 'cash' && (
               <>
-                <div className="flex justify-between text-[#525D56]">
+                <div className="flex justify-between text-[#3F4A43] font-medium">
                   <span>{t.paid}</span>
                   <span className="tabular-nums">
                     {formatCurrency(sale.received, lang)}
                   </span>
                 </div>
                 {sale.change > 0 && (
-                  <div className="flex justify-between text-[#525D56]">
+                  <div className="flex justify-between text-[#0B6B46] font-bold">
                     <span>{t.changeAmount}</span>
                     <span className="tabular-nums">
                       {formatCurrency(sale.change, lang)}
@@ -161,7 +247,7 @@ export function ReceiptModal({
                   </div>
                 )}
                 {sale.received < sale.total && (
-                  <div className="flex justify-between text-[#B42318] font-semibold">
+                  <div className="flex justify-between text-[#B42318] font-bold">
                     <span>{t.dueAmount}</span>
                     <span className="tabular-nums">
                       {formatCurrency(sale.total - sale.received, lang)}
@@ -170,18 +256,50 @@ export function ReceiptModal({
                 )}
               </>
             )}
+
+            {sale.paymentMethod === 'due' && (
+              <div className="flex justify-between text-[#B42318] font-bold">
+                <span>{t.dueAmount}</span>
+                <span className="tabular-nums">
+                  {formatCurrency(sale.total, lang)}
+                </span>
+              </div>
+            )}
           </div>
 
-          <p className="text-center text-[12.5px] text-[#5B655F] pt-3 pb-1 border-t border-dashed border-[#CBD2CC]">
-            {t.thankYou}
-          </p>
+          <div className="pt-2.5 mt-1 border-t border-dashed border-[#BFC7C1] flex flex-col items-center text-center">
+            <BarcodeSvg
+              value={barcodeValue}
+              height={34}
+              className="w-full max-w-[185px] h-auto"
+            />
+            <p className="mt-2 text-[11px] text-[#5B655F] leading-snug">
+              {t.receiptPolicy}
+            </p>
+            <p className="mt-1 text-[12px] font-bold text-[#111814]">
+              {t.thankYou}
+            </p>
+          </div>
         </div>
 
-        <div className="p-3.5 bg-[#F8F9F7] border-t border-[#E6E9E4] grid grid-cols-2 gap-2.5 no-print">
+        <div className="p-3 bg-[#F8F9F7] border-t border-[#E6E9E4] flex items-center gap-2 no-print">
           <button
             type="button"
-            onClick={() => window.print()}
-            className="h-11 rounded-xl bg-white border border-[#DCE0D9] text-[#111814] text-[14px] font-semibold flex items-center justify-center gap-1.5 hover:bg-[#F3F4F1] active:scale-[0.98] transition-all"
+            onClick={() => void handleCopy()}
+            aria-label={t.copyMemo}
+            className="h-11 px-3 rounded-xl bg-white border border-[#DCE0D9] text-[#111814] text-[13px] font-semibold flex items-center justify-center gap-1 shrink-0 hover:bg-[#F3F4F1] active:scale-[0.98] transition-all"
+          >
+            {copied ? (
+              <Check className="w-4 h-4 text-[#0B6B46]" />
+            ) : (
+              <Copy className="w-4 h-4" />
+            )}
+            <span>{copied ? t.memoCopied : t.copyMemo}</span>
+          </button>
+          <button
+            type="button"
+            onClick={handlePrint}
+            className="flex-1 h-11 rounded-xl bg-white border border-[#DCE0D9] text-[#111814] text-[13.5px] font-semibold flex items-center justify-center gap-1.5 hover:bg-[#F3F4F1] active:scale-[0.98] transition-all"
           >
             <Printer className="w-4 h-4" />
             <span>{t.print}</span>
@@ -189,7 +307,7 @@ export function ReceiptModal({
           <button
             type="button"
             onClick={onClose}
-            className="h-11 rounded-xl bg-[#0B6B46] text-white text-[14px] font-semibold hover:bg-[#085437] active:scale-[0.98] transition-all"
+            className="flex-1 h-11 rounded-xl bg-[#0B6B46] text-white text-[13.5px] font-semibold hover:bg-[#085437] active:scale-[0.98] transition-all whitespace-nowrap px-2"
           >
             {isNewSale ? t.newSale : t.close}
           </button>

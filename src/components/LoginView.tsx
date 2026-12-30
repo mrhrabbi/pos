@@ -8,7 +8,7 @@ import { LanguageToggle } from './LanguageToggle';
 interface LoginViewProps {
   lang: Language;
   onChangeLang: (lang: Language) => void;
-  onLoginSuccess: () => void;
+  onLoginSuccess: (username: string) => void;
 }
 
 export function LoginView({
@@ -24,9 +24,10 @@ export function LoginView({
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
-    if (username.trim() === 'admin' && password === 'admin') {
+    const cleanUser = username.trim();
+    if (cleanUser === 'admin' && password === 'admin') {
       setError(false);
-      onLoginSuccess();
+      onLoginSuccess(cleanUser);
     } else {
       setError(true);
     }
