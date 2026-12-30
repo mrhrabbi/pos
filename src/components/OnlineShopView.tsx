@@ -4,7 +4,6 @@ import {
   Check,
   Search,
   Share2,
-  Tag,
   X,
 } from 'lucide-react';
 import { getBrandMeta } from '../data/brands';
@@ -22,6 +21,7 @@ import {
 import { BrandBadge } from './BrandBadge';
 import { BrandLogo } from './BrandLogo';
 import { LanguageToggle } from './LanguageToggle';
+import { OfferHeroSlider } from './OfferHeroSlider';
 import { ProductThumb } from './ProductThumb';
 
 interface OnlineShopViewProps {
@@ -140,59 +140,16 @@ export function OnlineShopView({
           </div>
         )}
 
-        {/* Active Offers Section */}
-        {activeOffers.length > 0 && (
-          <section aria-label={t.onlineShopActiveOffers} className="space-y-2">
-            <div className="flex items-center justify-between px-0.5">
-              <h2 className="text-[13.5px] font-bold text-[#111814] flex items-center gap-1.5">
-                <Tag className="w-4 h-4 text-[#0B6B46]" />
-                <span>{t.onlineShopActiveOffers}</span>
-              </h2>
-              <span className="text-[11.5px] font-semibold text-[#0B6B46] tabular-nums">
-                {t.ordersCount(activeOffers.length)}
-              </span>
-            </div>
-
-            <div className="flex gap-2.5 overflow-x-auto no-scrollbar pb-0.5 -mx-3 px-3">
-              {activeOffers.map((offer) => {
-                const title = lang === 'bn' ? offer.titleBn : offer.titleEn;
-                const desc =
-                  lang === 'bn' ? offer.descriptionBn : offer.descriptionEn;
-                const badge =
-                  offer.discountType === 'percent'
-                    ? `-${toLocalDigits(offer.discountValue, lang)}%`
-                    : `-${formatCurrency(offer.discountValue, lang)}`;
-                return (
-                  <div
-                    key={offer.id}
-                    className="min-w-[235px] max-w-[265px] shrink-0 rounded-2xl bg-[#0B6B46] text-white p-3.5 shadow-sm flex flex-col justify-between gap-2"
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <p className="text-[15px] font-bold leading-snug">
-                        {title}
-                      </p>
-                      <span className="px-2 py-0.5 rounded-lg bg-white text-[#0B6B46] text-[12px] font-bold tabular-nums shrink-0">
-                        {badge}
-                      </span>
-                    </div>
-                    {desc && (
-                      <p className="text-[12px] text-white/85 leading-snug line-clamp-2">
-                        {desc}
-                      </p>
-                    )}
-                    {offer.validUntil && (
-                      <p className="text-[11px] text-white/75 tabular-nums">
-                        {t.onlineShopValidUntil(
-                          toLocalDigits(offer.validUntil, lang)
-                        )}
-                      </p>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          </section>
-        )}
+        {/* Modern Animated Slide Presentation Hero Section */}
+        <OfferHeroSlider
+          lang={lang}
+          offers={activeOffers}
+          products={products}
+          onExploreOffers={() => {
+            setActiveCategory('all');
+            setOffersOnly(true);
+          }}
+        />
 
         {/* Search & Filters (no barcode mention, no stock counts) */}
         <div className="space-y-2">
