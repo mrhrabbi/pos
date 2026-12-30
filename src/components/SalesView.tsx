@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { ChevronRight } from 'lucide-react';
+import { ChevronRight, RotateCcw } from 'lucide-react';
 import {
   STRINGS,
   formatCurrency,
@@ -8,11 +8,14 @@ import {
   toLocalDigits,
 } from '../i18n';
 import type {
+  CashHandoverLog,
   ClosedShiftRecord,
   Language,
   Product,
+  RefundRecord,
   SaleRecord,
   ShiftEvent,
+  UserRole,
 } from '../types';
 import { MonthlyArchiveView } from './MonthlyArchiveView';
 import { ShiftCloseView } from './ShiftCloseView';
@@ -24,10 +27,13 @@ type SalesSubTab = 'list' | 'shift' | 'archive';
 interface SalesViewProps {
   lang: Language;
   currentUser: string;
+  role: UserRole;
   todayKey: string;
   sales: SaleRecord[];
+  refunds: RefundRecord[];
   products: Product[];
-  shiftEvents: ShiftEvent[];
+  shiftEventsMap: Record<string, ShiftEvent[]>;
+  handoverLogs: CashHandoverLog[];
   archivedShifts: ClosedShiftRecord[];
   closedToday?: ClosedShiftRecord;
   onSelectSale: (sale: SaleRecord) => void;
@@ -37,10 +43,13 @@ interface SalesViewProps {
 export function SalesView({
   lang,
   currentUser,
+  role,
   todayKey,
   sales,
+  refunds,
   products,
-  shiftEvents,
+  shiftEventsMap,
+  handoverLogs,
   archivedShifts,
   closedToday,
   onSelectSale,
@@ -53,26 +62,48 @@ export function SalesView({
     null
   );
 
+  const refundedSaleIds = useMemo(
+    () => new Set(refunds.map((r) => r.originalSaleId)),
+    [refunds]
+  );
+
   const summary = useMemo(() => {
-    let totalAmount = 0;
+    let grossAmount = 0;
     let totalDue = 0;
     let totalProfit = 0;
-    for (const s of sales) {
-      totalAmount += s.total;
-      let cost = 0;
-      for (const item of s.items) {
-        cost += (item.costPrice ?? item.price) * item.quantity;
-      }
-      totalProfit += s.total - cost;
+    let totalRefunds = 0;
 
-      if (s.paymentMethod === 'due') {
-        totalDue += s.total;
-      } else if (s.paymentMethod === 'cash' && s.received < s.total) {
-        totalDue += s.total - s.received;
+    for (const r of refunds) {
+      totalRefunds += r.amount;
+    }
+
+    for (const s of sales) {
+      grossAmount += s.total;
+      if (!refundedSaleIds.has(s.id)) {
+        let cost = 0;
+        for (const item of s.items) {
+          cost += (item.costPrice ?? item.price) * item.quantity;
+        }
+        totalProfit += s.total - cost;
+      }
+
+      if (!refundedSaleIds.has(s.id)) {
+        if (s.paymentMethod === 'due') {
+          totalDue += s.total;
+        } else if (s.paymentMethod === 'cash' && s.received < s.total) {
+          totalDue += s.total - s.received;
+        }
       }
     }
-    return { totalAmount, totalDue, totalProfit, count: sales.length };
-  }, [sales]);
+    return {
+      grossAmount,
+      totalRefunds,
+      netAmount: grossAmount - totalRefunds,
+      totalDue,
+      totalProfit,
+      count: sales.length,
+    };
+  }, [sales, refunds, refundedSaleIds]);
 
   const filtered = useMemo(() => {
     return sales.filter((s) => {
@@ -129,9 +160,12 @@ export function SalesView({
         <ShiftCloseView
           lang={lang}
           currentUser={currentUser}
+          role={role}
           todayKey={todayKey}
-          events={shiftEvents}
+          shiftEventsMap={shiftEventsMap}
+          handoverLogs={handoverLogs}
           sales={sales}
+          refunds={refunds}
           products={products}
           closedToday={closedToday}
           onCloseShift={(rec) => {
@@ -155,10 +189,10 @@ export function SalesView({
           <div className="grid grid-cols-3 gap-2">
             <div className="bg-white border border-[#E2E5DF] rounded-2xl p-3">
               <p className="text-[11.5px] text-[#5B655F] font-medium truncate">
-                {t.todaySales}
+                {t.netSalesLabel}
               </p>
               <p className="mt-1 text-[18px] leading-tight font-bold text-[#0B6B46] tabular-nums truncate">
-                {formatCurrency(summary.totalAmount, lang)}
+                {formatCurrency(summary.netAmount, lang)}
               </p>
             </div>
             <div className="bg-white border border-[#E2E5DF] rounded-2xl p-3">
@@ -183,10 +217,24 @@ export function SalesView({
             </div>
           </div>
 
-          {summary.totalDue > 0 && (
-            <div className="flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-[#FEF3F2] border border-[#FECDCA] text-[13.5px]">
-              <span className="font-semibold text-[#B42318]">{t.totalDue}</span>
+          {summary.totalRefunds > 0 && (
+            <div className="flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-[#FEF3F2] border border-[#FECDCA] text-[13px]">
+              <span className="font-semibold text-[#B42318] inline-flex items-center gap-1.5">
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>
+                  {t.totalRefundsLabel} ({t.ordersCount(refunds.length)})
+                </span>
+              </span>
               <span className="font-bold text-[#B42318] tabular-nums">
+                −{formatCurrency(summary.totalRefunds, lang)}
+              </span>
+            </div>
+          )}
+
+          {summary.totalDue > 0 && (
+            <div className="flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-[#FFF6ED] border border-[#FEDF89] text-[13.5px]">
+              <span className="font-semibold text-[#B54708]">{t.totalDue}</span>
+              <span className="font-bold text-[#B54708] tabular-nums">
                 {formatCurrency(summary.totalDue, lang)}
               </span>
             </div>
@@ -226,6 +274,7 @@ export function SalesView({
           ) : (
             <div className="bg-white border border-[#E2E5DF] rounded-2xl overflow-hidden divide-y divide-[#ECEFE9]">
               {filtered.map((sale) => {
+                const isRefunded = refundedSaleIds.has(sale.id);
                 const itemCount = sale.items.reduce(
                   (sum, i) => sum + i.quantity,
                   0
@@ -235,13 +284,20 @@ export function SalesView({
                     key={sale.id}
                     type="button"
                     onClick={() => onSelectSale(sale)}
-                    className="w-full px-3.5 py-3 flex items-center justify-between gap-3 text-left hover:bg-[#F8F9F7] active:bg-[#F1F3EF] transition-colors"
+                    className={`w-full px-3.5 py-3 flex items-center justify-between gap-3 text-left hover:bg-[#F8F9F7] active:bg-[#F1F3EF] transition-colors ${
+                      isRefunded ? 'bg-[#FEF3F2]/40' : ''
+                    }`}
                   >
                     <div className="min-w-0">
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex items-center gap-1.5 flex-wrap">
                         <span className="text-[14.5px] font-bold text-[#111814] tabular-nums">
                           {toLocalDigits(sale.invoiceNo, lang)}
                         </span>
+                        {isRefunded && (
+                          <span className="px-1.5 py-0.5 rounded bg-[#FEF3F2] border border-[#FECDCA] text-[#B42318] text-[10px] font-bold">
+                            {t.refundBadge}
+                          </span>
+                        )}
                         {sale.customerName && (
                           <span className="text-[13px] text-[#525D56] truncate">
                             · {sale.customerName}
@@ -272,7 +328,13 @@ export function SalesView({
                     </div>
 
                     <div className="flex items-center gap-1 shrink-0">
-                      <span className="text-[15px] font-bold text-[#111814] tabular-nums">
+                      <span
+                        className={`text-[15px] font-bold tabular-nums ${
+                          isRefunded
+                            ? 'line-through text-[#B42318]'
+                            : 'text-[#111814]'
+                        }`}
+                      >
                         {formatCurrency(sale.total, lang)}
                       </span>
                       <ChevronRight className="w-4 h-4 text-[#8A948D]" />

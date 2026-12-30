@@ -1,20 +1,25 @@
 import { useState, type FormEvent } from 'react';
-import { AlertCircle, Eye, EyeOff } from 'lucide-react';
+import { AlertCircle, Eye, EyeOff, ShoppingBag, Store } from 'lucide-react';
+import { authenticateUser } from '../data/users';
 import { STRINGS } from '../i18n';
-import type { Language } from '../types';
+import type { AppUser, Language } from '../types';
 import { BrandLogo } from './BrandLogo';
 import { LanguageToggle } from './LanguageToggle';
 
 interface LoginViewProps {
   lang: Language;
+  activeOfferCount: number;
   onChangeLang: (lang: Language) => void;
-  onLoginSuccess: (username: string) => void;
+  onLoginSuccess: (user: AppUser) => void;
+  onOpenOnlineShop: () => void;
 }
 
 export function LoginView({
   lang,
+  activeOfferCount,
   onChangeLang,
   onLoginSuccess,
+  onOpenOnlineShop,
 }: LoginViewProps) {
   const t = STRINGS[lang];
   const [username, setUsername] = useState('');
@@ -24,10 +29,10 @@ export function LoginView({
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
-    const cleanUser = username.trim();
-    if (cleanUser === 'admin' && password === 'admin') {
+    const matched = authenticateUser(username, password);
+    if (matched) {
       setError(false);
-      onLoginSuccess(cleanUser);
+      onLoginSuccess(matched);
     } else {
       setError(true);
     }
@@ -35,18 +40,51 @@ export function LoginView({
 
   return (
     <div className="min-h-dvh flex flex-col bg-[#F5F6F4] px-5 pt-4 pb-8">
-      <div className="flex items-center justify-end h-11">
+      <div className="flex items-center justify-between h-11 gap-2">
+        <button
+          type="button"
+          onClick={onOpenOnlineShop}
+          className="h-9 px-3 rounded-xl bg-white border border-[#DCE0D9] text-[#0B6B46] text-[12.5px] font-bold flex items-center gap-1.5 hover:bg-[#EFFAF4] transition-colors whitespace-nowrap"
+        >
+          <Store className="w-4 h-4 shrink-0" />
+          <span>{t.onlineShopBtn}</span>
+        </button>
         <LanguageToggle lang={lang} onChange={onChangeLang} />
       </div>
 
-      <main className="flex-1 flex flex-col justify-center pb-10">
-        <div className="flex flex-col items-center text-center mb-8">
+      <main className="flex-1 flex flex-col justify-center pb-8">
+        <div className="flex flex-col items-center text-center mb-6">
           <BrandLogo className="w-14 h-14 mb-4 shadow-sm rounded-[15px]" />
           <h1 className="text-[28px] leading-tight font-bold tracking-tight text-[#111814] [text-wrap:balance]">
             {t.storeName}
           </h1>
           <p className="mt-1.5 text-[15px] text-[#5B655F]">{t.storeTagline}</p>
         </div>
+
+        <button
+          type="button"
+          onClick={onOpenOnlineShop}
+          className="mb-4 w-full px-4 py-3 rounded-2xl bg-[#EFFAF4] border border-[#B7E2C9] text-left flex items-center justify-between gap-3 hover:bg-[#E3F6EB] active:scale-[0.99] transition-all"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <span className="w-10 h-10 rounded-xl bg-[#0B6B46] text-white flex items-center justify-center shrink-0">
+              <ShoppingBag className="w-5 h-5" />
+            </span>
+            <div className="min-w-0">
+              <p className="text-[14.5px] font-bold text-[#0B6B46] truncate">
+                {t.onlineShopTitle}
+              </p>
+              <p className="text-[12px] text-[#3F4A43] truncate">
+                {activeOfferCount > 0
+                  ? `${t.onlineShopSubtitle} · ${activeOfferCount} ${t.onlineShopOfferTag}`
+                  : t.onlineShopSubtitle}
+              </p>
+            </div>
+          </div>
+          <span className="text-[12px] font-bold text-[#0B6B46] shrink-0">
+            →
+          </span>
+        </button>
 
         <form
           onSubmit={handleSubmit}
@@ -104,7 +142,11 @@ export function LoginView({
                 aria-label={showPassword ? t.hidePassword : t.showPassword}
                 className="absolute right-0.5 top-0.5 w-11 h-11 flex items-center justify-center rounded-xl text-[#5B655F] hover:text-[#111814] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0B6B46]"
               >
-                {showPassword ? <EyeOff className="w-[18px] h-[18px]" /> : <Eye className="w-[18px] h-[18px]" />}
+                {showPassword ? (
+                  <EyeOff className="w-[18px] h-[18px]" />
+                ) : (
+                  <Eye className="w-[18px] h-[18px]" />
+                )}
               </button>
             </div>
           </div>
@@ -127,7 +169,7 @@ export function LoginView({
           </button>
         </form>
 
-        <p className="mt-5 text-center text-[13px] text-[#626C66]">
+        <p className="mt-5 text-center text-[12.5px] text-[#626C66]">
           {t.defaultHint}
         </p>
       </main>

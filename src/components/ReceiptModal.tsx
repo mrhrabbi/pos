@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Check, CheckCircle2, Copy, Printer, X } from 'lucide-react';
+import { Check, CheckCircle2, Copy, Printer, RotateCcw, X } from 'lucide-react';
 import {
   STRINGS,
   formatCurrency,
@@ -15,6 +15,8 @@ interface ReceiptModalProps {
   lang: Language;
   sale: SaleRecord;
   isNewSale?: boolean;
+  isRefunded?: boolean;
+  onRefund?: (sale: SaleRecord, reason?: string) => void;
   onClose: () => void;
 }
 
@@ -22,11 +24,15 @@ export function ReceiptModal({
   lang,
   sale,
   isNewSale = false,
+  isRefunded = false,
+  onRefund,
   onClose,
 }: ReceiptModalProps) {
   const t = STRINGS[lang];
   const [copied, setCopied] = useState(false);
   const [paperSize, setPaperSize] = useState<ReceiptPaperSize>('auto');
+  const [refundOpen, setRefundOpen] = useState(false);
+  const [refundReason, setRefundReason] = useState('');
 
   useEffect(() => {
     document.body.dataset.printMode = 'receipt';
@@ -89,7 +95,12 @@ export function ReceiptModal({
 
       <div className="relative w-full max-w-[376px] max-h-[92dvh] bg-white rounded-2xl shadow-2xl flex flex-col overflow-hidden">
         <div className="flex items-center justify-between px-4 pt-3 pb-2 border-b border-[#ECEFE9] no-print">
-          {isNewSale ? (
+          {isRefunded ? (
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#FEF3F2] text-[#B42318] text-[12.5px] font-bold">
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>{t.refundBadge}</span>
+            </span>
+          ) : isNewSale ? (
             <div className="flex items-center gap-1.5 text-[13.5px] font-semibold text-[#0B6B46]">
               <CheckCircle2 className="w-4 h-4" />
               <span>{t.saleSaved}</span>
@@ -318,7 +329,59 @@ export function ReceiptModal({
           </div>
         </div>
 
+        {onRefund && !isRefunded && !isNewSale && refundOpen && (
+          <div className="px-3.5 py-3 bg-[#FEF3F2] border-t border-[#FECDCA] space-y-2 no-print">
+            <p className="text-[12.5px] font-bold text-[#B42318]">
+              {t.refundConfirmMsg(
+                toLocalDigits(sale.invoiceNo, lang),
+                formatCurrency(sale.total, lang)
+              )}
+            </p>
+            <input
+              type="text"
+              value={refundReason}
+              onChange={(e) => setRefundReason(e.target.value)}
+              placeholder={t.refundReasonPlaceholder}
+              aria-label={t.refundReasonLabel}
+              className="w-full h-9 px-3 rounded-lg bg-white border border-[#FECDCA] text-[13px] focus:outline-none focus:border-[#B42318]"
+            />
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setRefundOpen(false);
+                  setRefundReason('');
+                }}
+                className="h-9 rounded-lg bg-white border border-[#DCE0D9] text-[12.5px] font-semibold text-[#111814]"
+              >
+                {t.cancel}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onRefund(sale, refundReason.trim() || undefined);
+                  setRefundOpen(false);
+                  setRefundReason('');
+                }}
+                className="h-9 rounded-lg bg-[#B42318] text-white text-[12.5px] font-bold"
+              >
+                {t.refundConfirmBtn}
+              </button>
+            </div>
+          </div>
+        )}
+
         <div className="p-3 pt-2 bg-[#F8F9F7] flex items-center gap-2 no-print">
+          {onRefund && !isRefunded && !isNewSale && !refundOpen && (
+            <button
+              type="button"
+              onClick={() => setRefundOpen(true)}
+              className="h-11 px-2.5 rounded-xl bg-[#FEF3F2] border border-[#FECDCA] text-[#B42318] text-[12.5px] font-bold flex items-center justify-center gap-1 shrink-0 active:scale-[0.98] transition-all"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>{t.refundBtn}</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => void handleCopy()}

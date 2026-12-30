@@ -5,7 +5,10 @@ import {
   Clock,
   Lock,
   Printer,
+  RotateCcw,
+  Users,
 } from 'lucide-react';
+import { APP_USERS, getRoleLabel, getUserRole } from '../data/users';
 import {
   STRINGS,
   formatCurrency,
@@ -13,20 +16,27 @@ import {
   toLocalDigits,
 } from '../i18n';
 import type {
+  CashHandoverLog,
+  CashierShiftBreakdown,
   ClosedShiftRecord,
   Language,
   Product,
+  RefundRecord,
   SaleRecord,
   ShiftEvent,
   StockAuditRow,
+  UserRole,
 } from '../types';
 
 interface ShiftCloseViewProps {
   lang: Language;
   currentUser: string;
+  role: UserRole;
   todayKey: string;
-  events: ShiftEvent[];
+  shiftEventsMap: Record<string, ShiftEvent[]>;
+  handoverLogs: CashHandoverLog[];
   sales: SaleRecord[];
+  refunds: RefundRecord[];
   products: Product[];
   closedToday?: ClosedShiftRecord;
   onCloseShift: (record: ClosedShiftRecord) => void;
@@ -36,9 +46,12 @@ interface ShiftCloseViewProps {
 export function ShiftCloseView({
   lang,
   currentUser,
+  role,
   todayKey,
-  events,
+  shiftEventsMap,
+  handoverLogs,
   sales,
+  refunds,
   products,
   closedToday,
   onCloseShift,
@@ -55,8 +68,102 @@ export function ShiftCloseView({
     [sales, todayKey]
   );
 
+  const todayRefunds = useMemo(
+    () => refunds.filter((r) => r.createdAt.slice(0, 10) === todayKey),
+    [refunds, todayKey]
+  );
+
+  const todayHandovers = useMemo(
+    () => handoverLogs.filter((h) => h.dateKey === todayKey),
+    [handoverLogs, todayKey]
+  );
+
+  const allTodayEvents = useMemo(() => {
+    const list: ShiftEvent[] = [];
+    const prefix = `${todayKey}:`;
+    for (const [key, evs] of Object.entries(shiftEventsMap)) {
+      if (!key.startsWith(prefix)) continue;
+      const username = key.slice(prefix.length);
+      for (const ev of evs) {
+        list.push({ ...ev, username: ev.username || username });
+      }
+    }
+    return list.sort((a, b) => a.at.localeCompare(b.at));
+  }, [shiftEventsMap, todayKey]);
+
+  const cashierBreakdowns = useMemo<CashierShiftBreakdown[]>(() => {
+    const names = new Set<string>(APP_USERS.map((u) => u.username));
+    for (const s of todaySales) {
+      if (s.cashierName) names.add(s.cashierName);
+    }
+    for (const r of todayRefunds) {
+      if (r.cashierName) names.add(r.cashierName);
+    }
+    for (const ev of allTodayEvents) {
+      if (ev.username) names.add(ev.username);
+    }
+
+    return Array.from(names).map((name) => {
+      const cSales = todaySales.filter(
+        (s) => (s.cashierName || 'admin').toLowerCase() === name.toLowerCase()
+      );
+      const cRefunds = todayRefunds.filter(
+        (r) => (r.cashierName || 'admin').toLowerCase() === name.toLowerCase()
+      );
+      const cEvents = allTodayEvents.filter(
+        (e) => (e.username || '').toLowerCase() === name.toLowerCase()
+      );
+      const latestHandover = todayHandovers.find(
+        (h) => h.cashierName.toLowerCase() === name.toLowerCase()
+      );
+
+      let grossSales = 0;
+      let cashSales = 0;
+      let digitalSales = 0;
+      let dueSales = 0;
+
+      for (const s of cSales) {
+        grossSales += s.total;
+        if (s.paymentMethod === 'cash') {
+          cashSales += Math.min(s.total, s.received);
+          if (s.received < s.total) dueSales += s.total - s.received;
+        } else if (s.paymentMethod === 'due') {
+          dueSales += s.total;
+        } else {
+          digitalSales += s.total;
+        }
+      }
+
+      let refundAmount = 0;
+      let cashRefunds = 0;
+      for (const r of cRefunds) {
+        refundAmount += r.amount;
+        cashRefunds += r.cashRefunded;
+      }
+
+      return {
+        cashierName: name,
+        role: getUserRole(name),
+        orderCount: cSales.length,
+        grossSales,
+        refundCount: cRefunds.length,
+        refundAmount,
+        netSales: grossSales - refundAmount,
+        cashSales,
+        cashRefunds,
+        digitalSales,
+        dueSales,
+        loginCount: cEvents.filter((e) => e.event === 'login').length,
+        logoutCount: cEvents.filter((e) => e.event === 'logout').length,
+        latestHandover,
+      };
+    });
+  }, [todaySales, todayRefunds, allTodayEvents, todayHandovers]);
+
   const metrics = useMemo(() => {
-    let totalSales = 0;
+    const refundedSaleIds = new Set(todayRefunds.map((r) => r.originalSaleId));
+
+    let grossSales = 0;
     let totalCost = 0;
     let totalDiscount = 0;
     let cashSales = 0;
@@ -64,10 +171,12 @@ export function ShiftCloseView({
     let dueSales = 0;
 
     for (const s of todaySales) {
-      totalSales += s.total;
+      grossSales += s.total;
       totalDiscount += s.discount;
-      for (const item of s.items) {
-        totalCost += (item.costPrice ?? item.price) * item.quantity;
+      if (!refundedSaleIds.has(s.id)) {
+        for (const item of s.items) {
+          totalCost += (item.costPrice ?? item.price) * item.quantity;
+        }
       }
       if (s.paymentMethod === 'cash') {
         cashSales += Math.min(s.total, s.received);
@@ -79,12 +188,29 @@ export function ShiftCloseView({
       }
     }
 
-    const netProfit = totalSales - totalCost;
-    const loginCount = events.filter((e) => e.event === 'login').length;
-    const logoutCount = events.filter((e) => e.event === 'logout').length;
+    let totalRefunds = 0;
+    let cashRefunds = 0;
+    let digitalRefunds = 0;
+    for (const r of todayRefunds) {
+      totalRefunds += r.amount;
+      cashRefunds += r.cashRefunded;
+      if (r.paymentMethod === 'bkash' || r.paymentMethod === 'nagad') {
+        digitalRefunds += r.amount;
+      }
+    }
+
+    const netSales = grossSales - totalRefunds;
+    const netProfit = netSales - totalCost;
+    const loginCount = allTodayEvents.filter((e) => e.event === 'login').length;
+    const logoutCount = allTodayEvents.filter((e) => e.event === 'logout').length;
 
     return {
-      totalSales,
+      grossSales,
+      totalRefunds,
+      cashRefunds,
+      digitalRefunds,
+      refundCount: todayRefunds.length,
+      netSales,
       totalCost,
       totalDiscount,
       netProfit,
@@ -95,15 +221,18 @@ export function ShiftCloseView({
       loginCount,
       logoutCount,
     };
-  }, [todaySales, events]);
+  }, [todaySales, todayRefunds, allTodayEvents]);
 
   const openingCash = Math.max(0, Math.round(Number(openingCashInput) || 0));
-  const expectedCash = openingCash + metrics.cashSales;
-  const countedCash =
-    countedCashInput.trim() === ''
-      ? expectedCash
-      : Math.max(0, Math.round(Number(countedCashInput) || 0));
-  const cashDiff = countedCash - expectedCash;
+  const expectedCash = Math.max(
+    0,
+    openingCash + metrics.cashSales - metrics.cashRefunds
+  );
+  const hasCountedCash = countedCashInput.trim() !== '';
+  const countedCash = hasCountedCash
+    ? Math.max(0, Math.round(Number(countedCashInput) || 0))
+    : 0;
+  const cashDiff = hasCountedCash ? countedCash - expectedCash : 0;
 
   const stockAudits = useMemo<StockAuditRow[]>(() => {
     return products.map((p) => {
@@ -128,7 +257,7 @@ export function ShiftCloseView({
   const stockMismatchCount = stockAudits.filter((r) => r.diff !== 0).length;
 
   const handleConfirmClose = () => {
-    if (closedToday) return;
+    if (closedToday || !hasCountedCash || role !== 'super_admin') return;
     const now = new Date().toISOString();
     const record: ClosedShiftRecord = {
       id: `sh-${todayKey}-${Date.now()}`,
@@ -138,9 +267,13 @@ export function ShiftCloseView({
       closedAt: now,
       loginCount: Math.max(1, metrics.loginCount),
       logoutCount: metrics.logoutCount,
-      events,
+      events: allTodayEvents,
       orderCount: metrics.orderCount,
-      totalSales: metrics.totalSales,
+      grossSales: metrics.grossSales,
+      refundCount: metrics.refundCount,
+      totalRefunds: metrics.totalRefunds,
+      cashRefunds: metrics.cashRefunds,
+      totalSales: metrics.netSales,
       totalCost: metrics.totalCost,
       totalDiscount: metrics.totalDiscount,
       netProfit: metrics.netProfit,
@@ -151,6 +284,7 @@ export function ShiftCloseView({
       expectedCash,
       countedCash,
       cashDiff,
+      cashierBreakdowns,
       stockAudits,
       stockMismatchCount,
     };
@@ -201,7 +335,9 @@ export function ShiftCloseView({
                 <AlertTriangle className="w-4 h-4 shrink-0" />
               )}
               <span className="truncate">
-                {stockOk ? t.matchedShort : t.stockMismatchSummary(closedToday.stockMismatchCount)}
+                {stockOk
+                  ? t.matchedShort
+                  : t.stockMismatchSummary(closedToday.stockMismatchCount)}
               </span>
             </div>
           </div>
@@ -219,17 +355,26 @@ export function ShiftCloseView({
           <div className="flex items-center justify-between text-[13px]">
             <span className="font-bold text-[#111814]">{t.shiftLogTitle}</span>
             <span className="text-[#5B655F] tabular-nums">
-              {t.loginCountLabel} {toLocalDigits(events.filter((e) => e.event === 'login').length, lang)} · {t.logoutCountLabel}{' '}
-              {toLocalDigits(events.filter((e) => e.event === 'logout').length, lang)}
+              {t.loginCountLabel}{' '}
+              {toLocalDigits(
+                closedToday.events.filter((e) => e.event === 'login').length,
+                lang
+              )}{' '}
+              · {t.logoutCountLabel}{' '}
+              {toLocalDigits(
+                closedToday.events.filter((e) => e.event === 'logout').length,
+                lang
+              )}
             </span>
           </div>
-          <div className="divide-y divide-[#F1F3EF] max-h-[150px] overflow-y-auto">
-            {events.map((ev, i) => (
+          <div className="divide-y divide-[#F1F3EF] max-h-[160px] overflow-y-auto">
+            {closedToday.events.map((ev, i) => (
               <div
                 key={`${ev.at}-${i}`}
                 className="py-1.5 flex items-center justify-between text-[12.5px]"
               >
                 <span className="font-semibold text-[#3F4A43]">
+                  {ev.username ? `${ev.username} · ` : ''}
                   {ev.event === 'login' ? t.eventLogin : t.eventLogout}
                 </span>
                 <span className="text-[#5B655F] tabular-nums">
@@ -245,69 +390,109 @@ export function ShiftCloseView({
 
   return (
     <div className="space-y-3">
-      {/* Shift Header + Login/Logout Log */}
+      {/* All Cashiers Consolidated Summary */}
       <div className="bg-white border border-[#E2E5DF] rounded-2xl p-3.5 space-y-2.5">
         <div className="flex items-center justify-between gap-2">
-          <div>
-            <p className="text-[14.5px] font-bold text-[#111814]">
-              {currentUser} · {toLocalDigits(todayKey, lang)}
-            </p>
-            <p className="text-[12px] text-[#0B6B46] font-semibold">
-              {t.shiftStatusOpen}
-            </p>
-          </div>
-          <div className="text-right text-[11.5px] text-[#5B655F] tabular-nums">
-            <p>
-              {t.loginCountLabel}:{' '}
-              <strong className="text-[#111814]">
-                {toLocalDigits(metrics.loginCount, lang)}
-              </strong>
-            </p>
-            <p>
-              {t.logoutCountLabel}:{' '}
-              <strong className="text-[#111814]">
-                {toLocalDigits(metrics.logoutCount, lang)}
-              </strong>
-            </p>
-          </div>
+          <h3 className="text-[14px] font-bold text-[#111814] flex items-center gap-1.5">
+            <Users className="w-4 h-4 text-[#0B6B46]" />
+            <span>{t.allCashiersTitle}</span>
+          </h3>
+          <span className="text-[11.5px] font-semibold text-[#5B655F] tabular-nums">
+            {toLocalDigits(todayKey, lang)}
+          </span>
         </div>
 
-        {events.length > 0 && (
-          <div className="border-t border-[#ECEFE9] pt-2 max-h-[110px] overflow-y-auto space-y-1">
-            {events
-              .slice()
-              .reverse()
-              .map((ev, i) => (
-                <div
-                  key={`${ev.at}-${i}`}
-                  className="flex items-center justify-between text-[12px]"
-                >
-                  <span className="inline-flex items-center gap-1 text-[#3F4A43] font-medium">
-                    <Clock className="w-3 h-3 text-[#8A948D]" />
-                    <span>
-                      {ev.event === 'login' ? t.eventLogin : t.eventLogout}
+        <div className="divide-y divide-[#ECEFE9] border border-[#ECEFE9] rounded-xl overflow-hidden">
+          {cashierBreakdowns.map((c) => {
+            const ho = c.latestHandover;
+            return (
+              <div key={c.cashierName} className="p-2.5 space-y-1 text-[12px]">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <span className="font-bold text-[#111814] text-[13.5px]">
+                      {c.cashierName}
                     </span>
-                  </span>
-                  <span className="text-[#5B655F] tabular-nums">
-                    {formatTime(ev.at, lang)}
+                    <span className="ml-1.5 text-[11px] font-semibold text-[#5B655F]">
+                      {getRoleLabel(c.role, lang)}
+                    </span>
+                  </div>
+                  <span
+                    className={`px-2 py-0.5 rounded-md text-[10.5px] font-bold whitespace-nowrap ${
+                      !ho
+                        ? 'bg-[#F3F4F1] text-[#5B655F]'
+                        : ho.diff === 0
+                          ? 'bg-[#E8F6EE] text-[#0B6B46]'
+                          : 'bg-[#FEF3F2] text-[#B42318]'
+                    }`}
+                  >
+                    {!ho
+                      ? t.cashierNoHandover
+                      : ho.diff === 0
+                        ? t.cashierHandoverOk
+                        : t.cashierHandoverMismatch}
                   </span>
                 </div>
-              ))}
-          </div>
-        )}
+
+                <div className="grid grid-cols-3 gap-1.5 text-[11.5px] pt-0.5">
+                  <div>
+                    <span className="text-[#6B756F]">{t.grossSalesLabel}: </span>
+                    <strong className="tabular-nums text-[#111814]">
+                      {formatCurrency(c.grossSales, lang)}
+                    </strong>
+                  </div>
+                  <div>
+                    <span className="text-[#6B756F]">{t.refundBadge}: </span>
+                    <strong className="tabular-nums text-[#B42318]">
+                      −{formatCurrency(c.refundAmount, lang)}
+                    </strong>
+                  </div>
+                  <div className="text-right">
+                    <span className="text-[#6B756F]">{t.totalOrders}: </span>
+                    <strong className="tabular-nums text-[#111814]">
+                      {toLocalDigits(c.orderCount, lang)}
+                    </strong>
+                  </div>
+                </div>
+
+                <p className="text-[11px] text-[#5B655F] tabular-nums">
+                  {t.cashSalesLabel}: {formatCurrency(c.cashSales, lang)} ·{' '}
+                  {t.loginCountLabel}: {toLocalDigits(c.loginCount, lang)} ·{' '}
+                  {t.logoutCountLabel}: {toLocalDigits(c.logoutCount, lang)}
+                </p>
+              </div>
+            );
+          })}
+        </div>
       </div>
 
-      {/* Profit & Loss Summary */}
+      {/* Auto Sales & Profit/Loss Analysis (Refunds Separate) */}
       <div className="bg-white border border-[#E2E5DF] rounded-2xl p-3.5 space-y-2 text-[13px]">
         <h3 className="text-[14px] font-bold text-[#111814]">
           {t.profitLossTitle}
         </h3>
         <div className="flex justify-between">
           <span className="text-[#5B655F]">
-            {t.todaySales} ({t.ordersCount(metrics.orderCount)})
+            {t.grossSalesLabel} ({t.ordersCount(metrics.orderCount)})
           </span>
           <span className="font-bold tabular-nums">
-            {formatCurrency(metrics.totalSales, lang)}
+            {formatCurrency(metrics.grossSales, lang)}
+          </span>
+        </div>
+        <div className="flex justify-between text-[#B42318]">
+          <span className="inline-flex items-center gap-1 font-medium">
+            <RotateCcw className="w-3.5 h-3.5" />
+            <span>
+              {t.totalRefundsLabel} ({t.ordersCount(metrics.refundCount)})
+            </span>
+          </span>
+          <span className="font-bold tabular-nums">
+            −{formatCurrency(metrics.totalRefunds, lang)}
+          </span>
+        </div>
+        <div className="flex justify-between pt-1 border-t border-[#ECEFE9]">
+          <span className="font-semibold text-[#111814]">{t.netSalesLabel}</span>
+          <span className="font-bold text-[#0B6B46] tabular-nums">
+            {formatCurrency(metrics.netSales, lang)}
           </span>
         </div>
         <div className="flex justify-between">
@@ -337,7 +522,43 @@ export function ShiftCloseView({
         </div>
       </div>
 
-      {/* Cash Reconciliation */}
+      {/* Separate Refund Log */}
+      {todayRefunds.length > 0 && (
+        <div className="bg-[#FEF3F2] border border-[#FECDCA] rounded-2xl p-3.5 space-y-2">
+          <div className="flex items-center justify-between text-[13px] font-bold text-[#B42318]">
+            <span className="inline-flex items-center gap-1">
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>{t.refundSectionTitle}</span>
+            </span>
+            <span className="tabular-nums">
+              −{formatCurrency(metrics.totalRefunds, lang)}
+            </span>
+          </div>
+          <div className="divide-y divide-[#FECDCA]/70 max-h-[120px] overflow-y-auto">
+            {todayRefunds.map((r) => (
+              <div
+                key={r.id}
+                className="py-1.5 flex items-center justify-between gap-2 text-[12px] text-[#7A271A]"
+              >
+                <div className="min-w-0">
+                  <span className="font-bold tabular-nums">
+                    {toLocalDigits(r.invoiceNo, lang)}
+                  </span>
+                  <span className="opacity-80">
+                    {' '}
+                    · {r.cashierName} · {formatTime(r.createdAt, lang)}
+                  </span>
+                </div>
+                <span className="font-bold tabular-nums shrink-0">
+                  −{formatCurrency(r.amount, lang)}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Cash Reconciliation (Auto Expected + Required Counted Input) */}
       <div className="bg-white border border-[#E2E5DF] rounded-2xl p-3.5 space-y-2.5">
         <h3 className="text-[14px] font-bold text-[#111814]">
           {t.cashCheckTitle}
@@ -364,7 +585,7 @@ export function ShiftCloseView({
           <div>
             <label
               htmlFor="shift-counted-cash"
-              className="block text-[12px] font-semibold text-[#3F4A43] mb-1"
+              className="block text-[12px] font-bold text-[#111814] mb-1"
             >
               {t.countedCashLabel}
             </label>
@@ -375,8 +596,8 @@ export function ShiftCloseView({
               min="0"
               value={countedCashInput}
               onChange={(e) => setCountedCashInput(e.target.value)}
-              placeholder={String(expectedCash)}
-              className="w-full h-10 px-3 rounded-xl bg-[#F6F7F5] border border-[#DCE0D9] text-[14.5px] font-semibold tabular-nums focus:outline-none focus:bg-white focus:border-[#0B6B46]"
+              placeholder={t.logoutCountedPlaceholder}
+              className="w-full h-10 px-3 rounded-xl bg-white border-2 border-[#DCE0D9] text-[15px] font-bold tabular-nums focus:outline-none focus:border-[#0B6B46]"
             />
           </div>
         </div>
@@ -386,6 +607,12 @@ export function ShiftCloseView({
             <span>{t.cashSalesLabel}</span>
             <span className="tabular-nums">
               {formatCurrency(metrics.cashSales, lang)}
+            </span>
+          </div>
+          <div className="flex justify-between text-[#B42318]">
+            <span>{t.cashRefundsLabel}</span>
+            <span className="tabular-nums">
+              −{formatCurrency(metrics.cashRefunds, lang)}
             </span>
           </div>
           <div className="flex justify-between">
@@ -400,35 +627,77 @@ export function ShiftCloseView({
               {formatCurrency(metrics.dueSales, lang)}
             </span>
           </div>
-          <div className="flex justify-between font-bold text-[#111814] pt-1 border-t border-[#ECEFE9]">
+          <div className="flex justify-between font-bold text-[#111814] text-[14px] pt-1.5 border-t border-[#ECEFE9]">
             <span>{t.expectedCashLabel}</span>
-            <span className="tabular-nums">
+            <span className="tabular-nums text-[#0B6B46]">
               {formatCurrency(expectedCash, lang)}
             </span>
           </div>
         </div>
 
-        <div
-          className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-[12.5px] font-bold ${
-            cashDiff === 0
-              ? 'bg-[#E8F6EE] text-[#0B6B46]'
-              : 'bg-[#FEF3F2] text-[#B42318]'
-          }`}
-        >
-          {cashDiff === 0 ? (
-            <CheckCircle2 className="w-4 h-4 shrink-0" />
-          ) : (
-            <AlertTriangle className="w-4 h-4 shrink-0" />
-          )}
-          <span>
-            {cashDiff === 0
-              ? t.cashMatched
-              : cashDiff < 0
-                ? t.cashShort(formatCurrency(Math.abs(cashDiff), lang))
-                : t.cashOver(formatCurrency(cashDiff, lang))}
-          </span>
-        </div>
+        {!hasCountedCash ? (
+          <div className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-[12.5px] font-semibold bg-[#F6F7F5] border border-[#E2E5DF] text-[#525D56]">
+            <Lock className="w-4 h-4 shrink-0" />
+            <span>{t.countedCashRequired}</span>
+          </div>
+        ) : (
+          <div
+            className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-[12.5px] font-bold ${
+              cashDiff === 0
+                ? 'bg-[#E8F6EE] text-[#0B6B46]'
+                : 'bg-[#FEF3F2] text-[#B42318]'
+            }`}
+          >
+            {cashDiff === 0 ? (
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+            ) : (
+              <AlertTriangle className="w-4 h-4 shrink-0" />
+            )}
+            <span>
+              {cashDiff === 0
+                ? t.cashMatched
+                : cashDiff < 0
+                  ? t.cashShort(formatCurrency(Math.abs(cashDiff), lang))
+                  : t.cashOver(formatCurrency(cashDiff, lang))}
+            </span>
+          </div>
+        )}
       </div>
+
+      {/* Combined Login/Logout History */}
+      {allTodayEvents.length > 0 && (
+        <div className="bg-white border border-[#E2E5DF] rounded-2xl p-3.5 space-y-2">
+          <div className="flex items-center justify-between text-[13px]">
+            <span className="font-bold text-[#111814]">{t.shiftLogTitle}</span>
+            <span className="text-[#5B655F] tabular-nums text-[12px]">
+              {t.loginCountLabel}: {toLocalDigits(metrics.loginCount, lang)} ·{' '}
+              {t.logoutCountLabel}: {toLocalDigits(metrics.logoutCount, lang)}
+            </span>
+          </div>
+          <div className="max-h-[120px] overflow-y-auto divide-y divide-[#F1F3EF]">
+            {allTodayEvents
+              .slice()
+              .reverse()
+              .map((ev, i) => (
+                <div
+                  key={`${ev.at}-${i}`}
+                  className="py-1 flex items-center justify-between text-[12px]"
+                >
+                  <span className="inline-flex items-center gap-1 text-[#3F4A43] font-medium">
+                    <Clock className="w-3 h-3 text-[#8A948D]" />
+                    <span>
+                      {ev.username ? `${ev.username} · ` : ''}
+                      {ev.event === 'login' ? t.eventLogin : t.eventLogout}
+                    </span>
+                  </span>
+                  <span className="text-[#5B655F] tabular-nums">
+                    {formatTime(ev.at, lang)}
+                  </span>
+                </div>
+              ))}
+          </div>
+        </div>
+      )}
 
       {/* Stock Reconciliation */}
       <div className="bg-white border border-[#E2E5DF] rounded-2xl p-3.5 space-y-2.5">
@@ -511,11 +780,16 @@ export function ShiftCloseView({
         </p>
       </div>
 
-      {!confirming ? (
+      {role !== 'super_admin' ? (
+        <div className="p-3 rounded-2xl bg-[#F6F7F5] border border-[#E2E5DF] text-[12.5px] font-semibold text-[#525D56] text-center">
+          {t.onlyAdminCloseShift}
+        </div>
+      ) : !confirming ? (
         <button
           type="button"
+          disabled={!hasCountedCash}
           onClick={() => setConfirming(true)}
-          className="w-full h-12 rounded-xl bg-[#111814] hover:bg-[#1F2B24] active:scale-[0.98] text-white text-[15px] font-semibold flex items-center justify-center gap-2 transition-all"
+          className="w-full h-12 rounded-xl bg-[#111814] hover:bg-[#1F2B24] active:scale-[0.98] disabled:opacity-45 disabled:cursor-not-allowed text-white text-[15px] font-semibold flex items-center justify-center gap-2 transition-all"
         >
           <Lock className="w-4 h-4" />
           <span>{t.closeShiftBtn}</span>

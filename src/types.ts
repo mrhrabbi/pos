@@ -1,4 +1,4 @@
-export type Language = 'bn' | 'en';
+export type UserRole = 'super_admin' | 'cashier';
 
 export type CategoryId =
   | 'all'
@@ -7,6 +7,8 @@ export type CategoryId =
   | 'fresh'
   | 'beverage'
   | 'daily';
+
+export type Language = 'bn' | 'en';
 
 export type BrandId =
   | 'local'
@@ -42,6 +44,22 @@ export type ArtworkKey =
   | 'noodles'
   | 'soap'
   | 'generic';
+
+export interface AppUser {
+  username: string;
+  password: string;
+  role: UserRole;
+  displayNameBn: string;
+  displayNameEn: string;
+}
+
+export interface ActiveSession {
+  sessionId: string;
+  username: string;
+  role: UserRole;
+  loginAt: string;
+  lastSeenAt: string;
+}
 
 export interface Product {
   id: string;
@@ -102,6 +120,22 @@ export interface SaleRecord {
   received: number;
   change: number;
   customerName?: string;
+  refundedAt?: string;
+  refundId?: string;
+}
+
+export interface RefundRecord {
+  id: string;
+  originalSaleId: string;
+  invoiceNo: string;
+  createdAt: string;
+  cashierName: string;
+  originalCashierName?: string;
+  paymentMethod: PaymentMethod;
+  amount: number;
+  cashRefunded: number;
+  items: SaleItem[];
+  reason?: string;
 }
 
 export interface ReceiveRecord {
@@ -124,6 +158,39 @@ export interface ReceiveRecord {
 export interface ShiftEvent {
   event: 'login' | 'logout';
   at: string;
+  username?: string;
+}
+
+export interface CashHandoverLog {
+  id: string;
+  dateKey: string;
+  cashierName: string;
+  loginAt: string;
+  logoutAt: string;
+  sessionSales: number;
+  sessionRefunds: number;
+  openingCash: number;
+  expectedCash: number;
+  countedCash: number;
+  diff: number;
+  overrideByAdmin?: boolean;
+}
+
+export interface CashierShiftBreakdown {
+  cashierName: string;
+  role: UserRole;
+  orderCount: number;
+  grossSales: number;
+  refundCount: number;
+  refundAmount: number;
+  netSales: number;
+  cashSales: number;
+  cashRefunds: number;
+  digitalSales: number;
+  dueSales: number;
+  loginCount: number;
+  logoutCount: number;
+  latestHandover?: CashHandoverLog;
 }
 
 export interface StockAuditRow {
@@ -147,6 +214,10 @@ export interface ClosedShiftRecord {
   logoutCount: number;
   events: ShiftEvent[];
   orderCount: number;
+  grossSales?: number;
+  refundCount?: number;
+  totalRefunds?: number;
+  cashRefunds?: number;
   totalSales: number;
   totalCost: number;
   totalDiscount: number;
@@ -158,10 +229,30 @@ export interface ClosedShiftRecord {
   expectedCash: number;
   countedCash: number;
   cashDiff: number;
+  cashierBreakdowns?: CashierShiftBreakdown[];
   stockAudits: StockAuditRow[];
   stockMismatchCount: number;
 }
 
+export type OfferDiscountType = 'percent' | 'fixed';
+export type OfferScope = 'all' | 'category' | 'product';
+
+export interface Offer {
+  id: string;
+  titleBn: string;
+  titleEn: string;
+  descriptionBn?: string;
+  descriptionEn?: string;
+  discountType: OfferDiscountType;
+  discountValue: number;
+  scope: OfferScope;
+  categoryId?: Exclude<CategoryId, 'all'>;
+  productId?: string;
+  validUntil?: string; // YYYY-MM-DD
+  active: boolean;
+  createdAt: string;
+}
+
 export type ReceiptPaperSize = 'auto' | '58mm' | '80mm' | 'a4';
 
-export type AppTab = 'pos' | 'receive' | 'sales' | 'items';
+export type AppTab = 'pos' | 'receive' | 'sales' | 'items' | 'dash';

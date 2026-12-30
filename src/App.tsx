@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ArrowRight, LogOut, ShoppingBag } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowRight, LogOut, ShoppingBag, Store } from 'lucide-react';
+import { AdminDashboardView } from './components/AdminDashboardView';
 import { BarcodeScannerModal } from './components/BarcodeScannerModal';
 import { BottomNav } from './components/BottomNav';
 import { BrandLogo } from './components/BrandLogo';
@@ -7,48 +8,71 @@ import { CartSheet } from './components/CartSheet';
 import { ItemsView } from './components/ItemsView';
 import { LanguageToggle } from './components/LanguageToggle';
 import { LoginView } from './components/LoginView';
+import { LogoutCashModal } from './components/LogoutCashModal';
+import { OnlineShopView } from './components/OnlineShopView';
 import { PosGridView } from './components/PosGridView';
 import { ReceiptModal } from './components/ReceiptModal';
 import { ReceiveView } from './components/ReceiveView';
 import { SalesView } from './components/SalesView';
 import { SerialPrintModal } from './components/SerialPrintModal';
 import { INITIAL_PRODUCTS, normalizeStoredProducts } from './data/products';
+import { getRoleLabel, getUserRole } from './data/users';
 import { useBarcodeScanner } from './hooks/useBarcodeScanner';
 import { STRINGS, formatCurrency } from './i18n';
 import type {
+  ActiveSession,
   AppTab,
+  AppUser,
   CartItem,
+  CashHandoverLog,
   ClosedShiftRecord,
   Language,
+  Offer,
   PaymentMethod,
   Product,
   ReceiveRecord,
+  RefundRecord,
   SaleRecord,
   SerialUnit,
   ShiftEvent,
+  UserRole,
 } from './types';
 import { playScanBeep } from './utils/audio';
 import { generateSerialBatch, isStoreSerialCode } from './utils/barcode';
+import { getActiveOffersForDate } from './utils/offers';
 
 function getTodayKey(): string {
   const now = new Date();
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 }
 
+function generateSessionId(): string {
+  return `sess-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
 const KEYS = {
   auth: 'mir_store_auth_session',
   user: 'mir_store_auth_user',
+  role: 'mir_store_auth_role',
+  sessionId: 'mir_store_tab_session_id',
+  sessionLoginAt: 'mir_store_tab_login_at',
   lang: 'mir_store_lang',
   products: 'mir_store_products_v1',
   sales: 'mir_store_sales_v1',
+  refunds: 'mir_store_refunds_v1',
   receives: 'mir_store_receives_v1',
   serials: 'mir_store_serials_v1',
   serialSeq: 'mir_store_serial_seq_v1',
   storeOnly: 'mir_store_only_mode',
   shiftEvents: 'mir_store_shift_events_v1',
+  handovers: 'mir_store_handovers_v1',
   archive: 'mir_store_shift_archive_v1',
+  offers: 'mir_store_offers_v1',
+  activeSessions: 'mir_store_active_sessions_v1',
   seq: 'mir_store_invoice_seq_v1',
 } as const;
+
+const SESSION_STALE_MS = 35_000;
 
 function readStorage<T>(key: string, fallback: T): T {
   try {
@@ -60,6 +84,11 @@ function readStorage<T>(key: string, fallback: T): T {
   }
 }
 
+function pruneSessions(list: ActiveSession[]): ActiveSession[] {
+  const now = Date.now();
+  return list.filter((s) => now - new Date(s.lastSeenAt).getTime() < SESSION_STALE_MS);
+}
+
 export function App() {
   const [lang, setLang] = useState<Language>(() => {
     try {
@@ -67,6 +96,14 @@ export function App() {
       return saved === 'en' ? 'en' : 'bn';
     } catch {
       return 'bn';
+    }
+  });
+
+  const [showOnlineShop, setShowOnlineShop] = useState<boolean>(() => {
+    try {
+      return window.location.hash === '#shop';
+    } catch {
+      return false;
     }
   });
 
@@ -86,6 +123,36 @@ export function App() {
     }
   });
 
+  const [currentRole, setCurrentRole] = useState<UserRole>(() => {
+    try {
+      const stored = sessionStorage.getItem(KEYS.role);
+      if (stored === 'super_admin' || stored === 'cashier') return stored;
+      return getUserRole(sessionStorage.getItem(KEYS.user) || 'admin');
+    } catch {
+      return 'super_admin';
+    }
+  });
+
+  const [tabSessionId, setTabSessionId] = useState<string>(() => {
+    try {
+      const existing = sessionStorage.getItem(KEYS.sessionId);
+      if (existing) return existing;
+      const fresh = generateSessionId();
+      sessionStorage.setItem(KEYS.sessionId, fresh);
+      return fresh;
+    } catch {
+      return generateSessionId();
+    }
+  });
+
+  const [sessionLoginAt, setSessionLoginAt] = useState<string>(() => {
+    try {
+      return sessionStorage.getItem(KEYS.sessionLoginAt) || new Date().toISOString();
+    } catch {
+      return new Date().toISOString();
+    }
+  });
+
   const [products, setProducts] = useState<Product[]>(() => {
     const stored = readStorage<Partial<Product>[] | null>(KEYS.products, null);
     if (!stored || !Array.isArray(stored) || stored.length === 0) {
@@ -96,6 +163,9 @@ export function App() {
 
   const [sales, setSales] = useState<SaleRecord[]>(() =>
     readStorage<SaleRecord[]>(KEYS.sales, [])
+  );
+  const [refunds, setRefunds] = useState<RefundRecord[]>(() =>
+    readStorage<RefundRecord[]>(KEYS.refunds, [])
   );
   const [receives, setReceives] = useState<ReceiveRecord[]>(() =>
     readStorage<ReceiveRecord[]>(KEYS.receives, [])
@@ -115,25 +185,36 @@ export function App() {
   const [shiftEventsMap, setShiftEventsMap] = useState<
     Record<string, ShiftEvent[]>
   >(() => readStorage<Record<string, ShiftEvent[]>>(KEYS.shiftEvents, {}));
+  const [handoverLogs, setHandoverLogs] = useState<CashHandoverLog[]>(() =>
+    readStorage<CashHandoverLog[]>(KEYS.handovers, [])
+  );
   const [archivedShifts, setArchivedShifts] = useState<ClosedShiftRecord[]>(
     () => readStorage<ClosedShiftRecord[]>(KEYS.archive, [])
   );
+  const [offers, setOffers] = useState<Offer[]>(() =>
+    readStorage<Offer[]>(KEYS.offers, [])
+  );
+  const [activeSessions, setActiveSessions] = useState<ActiveSession[]>(() =>
+    pruneSessions(readStorage<ActiveSession[]>(KEYS.activeSessions, []))
+  );
 
   const todayKey = getTodayKey();
-  const shiftKey = `${todayKey}:${currentUser}`;
-  const todayShiftEvents = shiftEventsMap[shiftKey] ?? [];
+  const activeOffersCount = useMemo(
+    () => getActiveOffersForDate(offers, todayKey).length,
+    [offers, todayKey]
+  );
+
+  // Day-level Final Shift Close lock (once per day across all cashiers)
   const closedToday = useMemo(
-    () =>
-      archivedShifts.find(
-        (s) => s.dateKey === todayKey && s.cashierName === currentUser
-      ),
-    [archivedShifts, todayKey, currentUser]
+    () => archivedShifts.find((s) => s.dateKey === todayKey),
+    [archivedShifts, todayKey]
   );
 
   const [activeTab, setActiveTab] = useState<AppTab>('pos');
   const [cartQuantities, setCartQuantities] = useState<Record<string, number>>({});
   const [cartSerials, setCartSerials] = useState<Record<string, string[]>>({});
   const [cartOpen, setCartOpen] = useState(false);
+  const [logoutModalOpen, setLogoutModalOpen] = useState(false);
   const [cameraScanOpen, setCameraScanOpen] = useState(false);
   const [activeReceipt, setActiveReceipt] = useState<{
     sale: SaleRecord;
@@ -146,6 +227,153 @@ export function App() {
   const [toast, setToast] = useState<string | null>(null);
 
   const t = STRINGS[lang];
+  const isHydratingFromStorage = useRef(false);
+
+  // Sync URL hash (#shop) so customers can share/bookmark the online shop directly
+  useEffect(() => {
+    const onHashChange = () => {
+      setShowOnlineShop(window.location.hash === '#shop');
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
+
+  const openOnlineShop = () => {
+    setShowOnlineShop(true);
+    try {
+      window.history.replaceState(null, '', '#shop');
+    } catch {
+      // Ignore
+    }
+  };
+
+  const closeOnlineShop = () => {
+    setShowOnlineShop(false);
+    try {
+      window.history.replaceState(null, '', window.location.pathname + window.location.search);
+    } catch {
+      // Ignore
+    }
+  };
+
+  // Real-time cross-tab synchronization via localStorage 'storage' event
+  useEffect(() => {
+    const handleStorage = (e: StorageEvent) => {
+      if (!e.key) return;
+      isHydratingFromStorage.current = true;
+      try {
+        switch (e.key) {
+          case KEYS.products:
+            if (e.newValue) {
+              setProducts(normalizeStoredProducts(JSON.parse(e.newValue)));
+            }
+            break;
+          case KEYS.sales:
+            setSales(e.newValue ? (JSON.parse(e.newValue) as SaleRecord[]) : []);
+            break;
+          case KEYS.refunds:
+            setRefunds(e.newValue ? (JSON.parse(e.newValue) as RefundRecord[]) : []);
+            break;
+          case KEYS.receives:
+            setReceives(e.newValue ? (JSON.parse(e.newValue) as ReceiveRecord[]) : []);
+            break;
+          case KEYS.serials:
+            setSerials(e.newValue ? (JSON.parse(e.newValue) as SerialUnit[]) : []);
+            break;
+          case KEYS.serialSeq:
+            if (e.newValue) setSerialSeq(JSON.parse(e.newValue) as number);
+            break;
+          case KEYS.seq:
+            if (e.newValue) setInvoiceSeq(JSON.parse(e.newValue) as number);
+            break;
+          case KEYS.shiftEvents:
+            setShiftEventsMap(
+              e.newValue ? (JSON.parse(e.newValue) as Record<string, ShiftEvent[]>) : {}
+            );
+            break;
+          case KEYS.handovers:
+            setHandoverLogs(
+              e.newValue ? (JSON.parse(e.newValue) as CashHandoverLog[]) : []
+            );
+            break;
+          case KEYS.archive:
+            setArchivedShifts(
+              e.newValue ? (JSON.parse(e.newValue) as ClosedShiftRecord[]) : []
+            );
+            break;
+          case KEYS.offers:
+            setOffers(e.newValue ? (JSON.parse(e.newValue) as Offer[]) : []);
+            break;
+          case KEYS.activeSessions:
+            setActiveSessions(
+              e.newValue
+                ? pruneSessions(JSON.parse(e.newValue) as ActiveSession[])
+                : []
+            );
+            break;
+          default:
+            break;
+        }
+      } catch {
+        // Ignore malformed storage payload
+      } finally {
+        window.setTimeout(() => {
+          isHydratingFromStorage.current = false;
+        }, 0);
+      }
+    };
+    window.addEventListener('storage', handleStorage);
+    return () => window.removeEventListener('storage', handleStorage);
+  }, []);
+
+  // Active simultaneous session heartbeat for this tab
+  useEffect(() => {
+    if (!isAuthenticated) return;
+
+    const beat = () => {
+      const current = pruneSessions(
+        readStorage<ActiveSession[]>(KEYS.activeSessions, [])
+      );
+      const nowIso = new Date().toISOString();
+      const updated = [
+        ...current.filter((s) => s.sessionId !== tabSessionId),
+        {
+          sessionId: tabSessionId,
+          username: currentUser,
+          role: currentRole,
+          loginAt: sessionLoginAt,
+          lastSeenAt: nowIso,
+        },
+      ];
+      try {
+        localStorage.setItem(KEYS.activeSessions, JSON.stringify(updated));
+      } catch {
+        // Ignore
+      }
+      setActiveSessions(updated);
+    };
+
+    beat();
+    const interval = window.setInterval(beat, 10_000);
+
+    const handleUnload = () => {
+      const current = pruneSessions(
+        readStorage<ActiveSession[]>(KEYS.activeSessions, [])
+      );
+      const next = current.filter((s) => s.sessionId !== tabSessionId);
+      try {
+        localStorage.setItem(KEYS.activeSessions, JSON.stringify(next));
+      } catch {
+        // Ignore
+      }
+    };
+    window.addEventListener('beforeunload', handleUnload);
+
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener('beforeunload', handleUnload);
+    };
+  }, [isAuthenticated, tabSessionId, currentUser, currentRole, sessionLoginAt]);
 
   useEffect(() => {
     document.documentElement.lang = lang;
@@ -157,6 +385,7 @@ export function App() {
   }, [lang]);
 
   useEffect(() => {
+    if (isHydratingFromStorage.current) return;
     try {
       localStorage.setItem(KEYS.products, JSON.stringify(products));
     } catch {
@@ -165,6 +394,7 @@ export function App() {
   }, [products]);
 
   useEffect(() => {
+    if (isHydratingFromStorage.current) return;
     try {
       localStorage.setItem(KEYS.sales, JSON.stringify(sales));
     } catch {
@@ -173,6 +403,16 @@ export function App() {
   }, [sales]);
 
   useEffect(() => {
+    if (isHydratingFromStorage.current) return;
+    try {
+      localStorage.setItem(KEYS.refunds, JSON.stringify(refunds));
+    } catch {
+      // Ignore
+    }
+  }, [refunds]);
+
+  useEffect(() => {
+    if (isHydratingFromStorage.current) return;
     try {
       localStorage.setItem(KEYS.receives, JSON.stringify(receives));
     } catch {
@@ -181,6 +421,7 @@ export function App() {
   }, [receives]);
 
   useEffect(() => {
+    if (isHydratingFromStorage.current) return;
     try {
       localStorage.setItem(KEYS.serials, JSON.stringify(serials));
     } catch {
@@ -189,6 +430,7 @@ export function App() {
   }, [serials]);
 
   useEffect(() => {
+    if (isHydratingFromStorage.current) return;
     try {
       localStorage.setItem(KEYS.serialSeq, JSON.stringify(serialSeq));
     } catch {
@@ -205,6 +447,7 @@ export function App() {
   }, [storeOnlyMode]);
 
   useEffect(() => {
+    if (isHydratingFromStorage.current) return;
     try {
       localStorage.setItem(KEYS.seq, JSON.stringify(invoiceSeq));
     } catch {
@@ -213,6 +456,7 @@ export function App() {
   }, [invoiceSeq]);
 
   useEffect(() => {
+    if (isHydratingFromStorage.current) return;
     try {
       localStorage.setItem(KEYS.shiftEvents, JSON.stringify(shiftEventsMap));
     } catch {
@@ -221,12 +465,31 @@ export function App() {
   }, [shiftEventsMap]);
 
   useEffect(() => {
+    if (isHydratingFromStorage.current) return;
+    try {
+      localStorage.setItem(KEYS.handovers, JSON.stringify(handoverLogs));
+    } catch {
+      // Ignore
+    }
+  }, [handoverLogs]);
+
+  useEffect(() => {
+    if (isHydratingFromStorage.current) return;
     try {
       localStorage.setItem(KEYS.archive, JSON.stringify(archivedShifts));
     } catch {
       // Ignore
     }
   }, [archivedShifts]);
+
+  useEffect(() => {
+    if (isHydratingFromStorage.current) return;
+    try {
+      localStorage.setItem(KEYS.offers, JSON.stringify(offers));
+    } catch {
+      // Ignore
+    }
+  }, [offers]);
 
   useEffect(() => {
     if (!toast) return;
@@ -329,8 +592,10 @@ export function App() {
   const scanner = useBarcodeScanner({
     enabled:
       isAuthenticated &&
+      !showOnlineShop &&
       (activeTab === 'pos' || activeTab === 'receive') &&
       !cartOpen &&
+      !logoutModalOpen &&
       !cameraScanOpen &&
       !activeReceipt &&
       !serialPrintData,
@@ -366,10 +631,15 @@ export function App() {
     [cartItems]
   );
 
+  const refundedSaleIds = useMemo(
+    () => new Set(refunds.map((r) => r.originalSaleId)),
+    [refunds]
+  );
+
   const appendShiftEvent = useCallback(
     (user: string, event: 'login' | 'logout') => {
       const key = `${getTodayKey()}:${user}`;
-      const entry: ShiftEvent = { event, at: new Date().toISOString() };
+      const entry: ShiftEvent = { event, at: new Date().toISOString(), username: user };
       setShiftEventsMap((prev) => ({
         ...prev,
         [key]: [...(prev[key] ?? []), entry],
@@ -378,27 +648,46 @@ export function App() {
     []
   );
 
-  const handleLogin = (username: string) => {
-    const cleanUser = username.trim() || 'admin';
+  const handleLogin = (user: AppUser) => {
+    const loginAt = new Date().toISOString();
+    const newSessionId = generateSessionId();
     try {
       sessionStorage.setItem(KEYS.auth, '1');
-      sessionStorage.setItem(KEYS.user, cleanUser);
+      sessionStorage.setItem(KEYS.user, user.username);
+      sessionStorage.setItem(KEYS.role, user.role);
+      sessionStorage.setItem(KEYS.sessionId, newSessionId);
+      sessionStorage.setItem(KEYS.sessionLoginAt, loginAt);
     } catch {
       // Ignore
     }
-    setCurrentUser(cleanUser);
+    setTabSessionId(newSessionId);
+    setSessionLoginAt(loginAt);
+    setCurrentUser(user.username);
+    setCurrentRole(user.role);
+    setActiveTab('pos');
     setIsAuthenticated(true);
-    appendShiftEvent(cleanUser, 'login');
+    closeOnlineShop();
+    appendShiftEvent(user.username, 'login');
   };
 
-  const handleLogout = () => {
+  const handleCompleteLogout = (handover: CashHandoverLog) => {
     appendShiftEvent(currentUser, 'logout');
+    setHandoverLogs((prev) => [handover, ...prev]);
+
+    const remaining = pruneSessions(
+      readStorage<ActiveSession[]>(KEYS.activeSessions, [])
+    ).filter((s) => s.sessionId !== tabSessionId);
     try {
+      localStorage.setItem(KEYS.activeSessions, JSON.stringify(remaining));
       sessionStorage.removeItem(KEYS.auth);
       sessionStorage.removeItem(KEYS.user);
+      sessionStorage.removeItem(KEYS.role);
+      sessionStorage.removeItem(KEYS.sessionLoginAt);
     } catch {
       // Ignore
     }
+    setActiveSessions(remaining);
+    setLogoutModalOpen(false);
     setCartOpen(false);
     setCameraScanOpen(false);
     setActiveReceipt(null);
@@ -408,14 +697,75 @@ export function App() {
 
   const handleCloseShift = (record: ClosedShiftRecord) => {
     setArchivedShifts((prev) => {
-      const exists = prev.some(
-        (s) =>
-          s.dateKey === record.dateKey && s.cashierName === record.cashierName
-      );
+      const exists = prev.some((s) => s.dateKey === record.dateKey);
       if (exists) return prev;
       return [record, ...prev];
     });
     setToast(t.shiftClosedToast);
+  };
+
+  const handleRefundSale = (sale: SaleRecord, reason?: string) => {
+    if (refundedSaleIds.has(sale.id)) return;
+    const cashRefunded =
+      sale.paymentMethod === 'cash' ? Math.min(sale.total, sale.received) : 0;
+    const refundRec: RefundRecord = {
+      id: `rf-${Date.now()}`,
+      originalSaleId: sale.id,
+      invoiceNo: sale.invoiceNo,
+      createdAt: new Date().toISOString(),
+      cashierName: currentUser,
+      originalCashierName: sale.cashierName,
+      paymentMethod: sale.paymentMethod,
+      amount: sale.total,
+      cashRefunded,
+      items: sale.items,
+      reason,
+    };
+
+    // Restore product stock and free serial stickers
+    const restoredQtyMap = new Map<string, number>();
+    const restoredSerials = new Set<string>();
+    for (const item of sale.items) {
+      restoredQtyMap.set(
+        item.productId,
+        (restoredQtyMap.get(item.productId) ?? 0) + item.quantity
+      );
+      item.serialCodes?.forEach((c) => restoredSerials.add(c));
+    }
+
+    setRefunds((prev) => [refundRec, ...prev]);
+    setProducts((prev) =>
+      prev.map((p) => {
+        const back = restoredQtyMap.get(p.id);
+        return back ? { ...p, stock: p.stock + back } : p;
+      })
+    );
+    if (restoredSerials.size > 0) {
+      setSerials((prev) =>
+        prev.map((s) =>
+          restoredSerials.has(s.serialCode)
+            ? { ...s, status: 'available', soldAt: undefined, invoiceNo: undefined }
+            : s
+        )
+      );
+    }
+    setToast(t.refundSuccess);
+  };
+
+  const handleSaveOffer = (offer: Offer) => {
+    setOffers((prev) => [offer, ...prev]);
+    setToast(t.dashOfferSaved);
+  };
+
+  const handleToggleOffer = (offerId: string) => {
+    setOffers((prev) =>
+      prev.map((o) => (o.id === offerId ? { ...o, active: !o.active } : o))
+    );
+  };
+
+  const handleDeleteOffer = (offerId: string) => {
+    setOffers((prev) => prev.filter((o) => o.id !== offerId));
+    setToast(t.dashOfferDeleted);
   };
 
   const handleIncrement = (product: Product) => {
@@ -686,30 +1036,56 @@ export function App() {
 
   return (
     <div className="min-h-dvh w-full max-w-[430px] mx-auto bg-[#F5F6F4] sm:shadow-[0_0_0_1px_rgba(17,24,20,0.08),0_24px_60px_-24px_rgba(17,24,20,0.22)] relative flex flex-col">
-      {!isAuthenticated ? (
+      {showOnlineShop ? (
+        <OnlineShopView
+          lang={lang}
+          todayKey={todayKey}
+          products={products}
+          offers={offers}
+          isLoggedIn={isAuthenticated}
+          onChangeLang={setLang}
+          onBack={closeOnlineShop}
+        />
+      ) : !isAuthenticated ? (
         <LoginView
           lang={lang}
+          activeOfferCount={activeOffersCount}
           onChangeLang={setLang}
           onLoginSuccess={handleLogin}
+          onOpenOnlineShop={openOnlineShop}
         />
       ) : (
         <>
-          <header className="sticky top-0 z-30 h-[52px] px-3 bg-white/95 backdrop-blur-md border-b border-[#E2E5DF] flex items-center justify-between gap-3 no-print">
+          <header className="sticky top-0 z-30 h-[54px] px-3 bg-white/95 backdrop-blur-md border-b border-[#E2E5DF] flex items-center justify-between gap-2 no-print">
             <div className="flex items-center gap-2 min-w-0">
               <BrandLogo className="w-7 h-7 shrink-0" />
-              <span className="text-[17px] font-bold tracking-tight text-[#111814] whitespace-nowrap truncate">
-                {t.storeName}
-              </span>
+              <div className="min-w-0">
+                <span className="block text-[16px] leading-tight font-bold tracking-tight text-[#111814] whitespace-nowrap truncate">
+                  {t.storeName}
+                </span>
+                <span className="block text-[10px] leading-none font-semibold text-[#0B6B46] truncate">
+                  {currentUser} · {getRoleLabel(currentRole, lang)}
+                </span>
+              </div>
             </div>
 
-            <div className="flex items-center gap-1 shrink-0">
+            <div className="flex items-center gap-0.5 shrink-0">
+              <button
+                type="button"
+                onClick={openOnlineShop}
+                aria-label={t.onlineShopTitle}
+                title={t.onlineShopTitle}
+                className="w-9 h-9 flex items-center justify-center rounded-xl text-[#0B6B46] hover:bg-[#EFFAF4] transition-colors"
+              >
+                <Store className="w-[18px] h-[18px]" />
+              </button>
               <LanguageToggle lang={lang} onChange={setLang} />
               <button
                 type="button"
-                onClick={handleLogout}
+                onClick={() => setLogoutModalOpen(true)}
                 aria-label={t.logout}
                 title={t.logout}
-                className="w-10 h-10 -mr-1 flex items-center justify-center rounded-xl text-[#525D56] hover:text-[#111814] hover:bg-[#F3F4F1] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0B6B46]"
+                className="w-9 h-9 -mr-1 flex items-center justify-center rounded-xl text-[#525D56] hover:text-[#111814] hover:bg-[#F3F4F1] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0B6B46]"
               >
                 <LogOut className="w-[18px] h-[18px]" />
               </button>
@@ -757,10 +1133,13 @@ export function App() {
               <SalesView
                 lang={lang}
                 currentUser={currentUser}
+                role={currentRole}
                 todayKey={todayKey}
                 sales={sales}
+                refunds={refunds}
                 products={products}
-                shiftEvents={todayShiftEvents}
+                shiftEventsMap={shiftEventsMap}
+                handoverLogs={handoverLogs}
                 archivedShifts={archivedShifts}
                 closedToday={closedToday}
                 onSelectSale={(sale) =>
@@ -779,6 +1158,21 @@ export function App() {
                 onPrintSerials={(product, codes) =>
                   setSerialPrintData({ product, codes })
                 }
+              />
+            )}
+            {activeTab === 'dash' && currentRole === 'super_admin' && (
+              <AdminDashboardView
+                lang={lang}
+                todayKey={todayKey}
+                products={products}
+                sales={sales}
+                refunds={refunds}
+                offers={offers}
+                activeSessions={activeSessions}
+                onSaveOffer={handleSaveOffer}
+                onToggleOffer={handleToggleOffer}
+                onDeleteOffer={handleDeleteOffer}
+                onOpenOnlineShop={openOnlineShop}
               />
             )}
           </main>
@@ -818,6 +1212,7 @@ export function App() {
 
           <BottomNav
             lang={lang}
+            role={currentRole}
             activeTab={activeTab}
             onSelect={setActiveTab}
           />
@@ -831,6 +1226,20 @@ export function App() {
               onDecrement={handleDecrement}
               onClear={handleClearCart}
               onCompleteSale={handleCompleteSale}
+            />
+          )}
+
+          {logoutModalOpen && (
+            <LogoutCashModal
+              lang={lang}
+              username={currentUser}
+              role={currentRole}
+              todayKey={todayKey}
+              sessionLoginAt={sessionLoginAt}
+              sales={sales}
+              refunds={refunds}
+              onCancel={() => setLogoutModalOpen(false)}
+              onConfirmLogout={handleCompleteLogout}
             />
           )}
 
@@ -850,6 +1259,8 @@ export function App() {
               lang={lang}
               sale={activeReceipt.sale}
               isNewSale={activeReceipt.isNew}
+              isRefunded={refundedSaleIds.has(activeReceipt.sale.id)}
+              onRefund={handleRefundSale}
               onClose={() => setActiveReceipt(null)}
             />
           )}

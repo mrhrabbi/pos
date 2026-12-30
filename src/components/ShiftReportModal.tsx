@@ -111,7 +111,23 @@ export function ShiftReportModal({
           <div className="receipt-block text-[12.5px] space-y-1 pb-2.5 border-b border-dashed border-[#BFC7C1]">
             <p className="font-bold text-[#111814] pb-1">{t.profitLossTitle}</p>
             <div className="flex justify-between">
-              <span className="text-[#5B655F]">{t.todaySales}</span>
+              <span className="text-[#5B655F]">{t.grossSalesLabel}</span>
+              <span className="font-bold tabular-nums">
+                {formatCurrency(record.grossSales ?? record.totalSales, lang)}
+              </span>
+            </div>
+            {(record.totalRefunds ?? 0) > 0 && (
+              <div className="flex justify-between text-[#B42318]">
+                <span>
+                  {t.totalRefundsLabel} ({toLocalDigits(record.refundCount ?? 0, lang)})
+                </span>
+                <span className="tabular-nums font-semibold">
+                  −{formatCurrency(record.totalRefunds ?? 0, lang)}
+                </span>
+              </div>
+            )}
+            <div className="flex justify-between">
+              <span className="text-[#5B655F]">{t.netSalesLabel}</span>
               <span className="font-bold tabular-nums">
                 {formatCurrency(record.totalSales, lang)}
               </span>
@@ -143,6 +159,30 @@ export function ShiftReportModal({
             </div>
           </div>
 
+          {record.cashierBreakdowns && record.cashierBreakdowns.length > 0 && (
+            <div className="receipt-block text-[11.5px] space-y-1 pb-2.5 border-b border-dashed border-[#BFC7C1]">
+              <p className="font-bold text-[#111814] pb-0.5 text-[12px]">
+                {t.allCashiersTitle}
+              </p>
+              {record.cashierBreakdowns.map((c) => (
+                <div
+                  key={c.cashierName}
+                  className="flex justify-between gap-2 tabular-nums"
+                >
+                  <span className="font-semibold">
+                    {c.cashierName} ({toLocalDigits(c.orderCount, lang)})
+                  </span>
+                  <span>
+                    {formatCurrency(c.grossSales, lang)}
+                    {c.refundAmount > 0
+                      ? ` / −${formatCurrency(c.refundAmount, lang)}`
+                      : ''}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+
           <div className="receipt-block text-[12.5px] space-y-1 pb-2.5 border-b border-dashed border-[#BFC7C1]">
             <p className="font-bold text-[#111814] pb-1">{t.cashCheckTitle}</p>
             <div className="flex justify-between">
@@ -157,6 +197,14 @@ export function ShiftReportModal({
                 {formatCurrency(record.cashSales, lang)}
               </span>
             </div>
+            {(record.cashRefunds ?? 0) > 0 && (
+              <div className="flex justify-between text-[#B42318]">
+                <span>{t.cashRefundsLabel}</span>
+                <span className="tabular-nums">
+                  −{formatCurrency(record.cashRefunds ?? 0, lang)}
+                </span>
+              </div>
+            )}
             <div className="flex justify-between">
               <span className="text-[#5B655F]">{t.digitalSalesLabel}</span>
               <span className="tabular-nums">
