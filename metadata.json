@@ -1,0 +1,8 @@
+{
+  "name": "Mir Store POS — মীর স্টোর",
+  "description": "Mobile grocery store POS web app for Mir Store with Bangla and English support, 4-column product grid, billing, cash memo, and local storage.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

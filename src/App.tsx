@@ -1,0 +1,395 @@
+import { useEffect, useMemo, useState } from 'react';
+import { ArrowRight, LogOut, ShoppingBag } from 'lucide-react';
+import { BottomNav } from './components/BottomNav';
+import { BrandLogo } from './components/BrandLogo';
+import { CartSheet } from './components/CartSheet';
+import { ItemsView } from './components/ItemsView';
+import { LanguageToggle } from './components/LanguageToggle';
+import { LoginView } from './components/LoginView';
+import { PosGridView } from './components/PosGridView';
+import { ReceiptModal } from './components/ReceiptModal';
+import { SalesView } from './components/SalesView';
+import { INITIAL_PRODUCTS } from './data/products';
+import { STRINGS, formatCurrency } from './i18n';
+import type {
+  AppTab,
+  CartItem,
+  Language,
+  PaymentMethod,
+  Product,
+  SaleRecord,
+} from './types';
+
+const KEYS = {
+  auth: 'mir_store_auth_session',
+  lang: 'mir_store_lang',
+  products: 'mir_store_products_v1',
+  sales: 'mir_store_sales_v1',
+  seq: 'mir_store_invoice_seq_v1',
+} as const;
+
+function readStorage<T>(key: string, fallback: T): T {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return fallback;
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+export function App() {
+  const [lang, setLang] = useState<Language>(() => {
+    try {
+      const saved = localStorage.getItem(KEYS.lang);
+      return saved === 'en' ? 'en' : 'bn';
+    } catch {
+      return 'bn';
+    }
+  });
+
+  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => {
+    try {
+      return sessionStorage.getItem(KEYS.auth) === '1';
+    } catch {
+      return false;
+    }
+  });
+
+  const [products, setProducts] = useState<Product[]>(() =>
+    readStorage<Product[]>(KEYS.products, INITIAL_PRODUCTS)
+  );
+  const [sales, setSales] = useState<SaleRecord[]>(() =>
+    readStorage<SaleRecord[]>(KEYS.sales, [])
+  );
+  const [invoiceSeq, setInvoiceSeq] = useState<number>(() =>
+    readStorage<number>(KEYS.seq, 1001)
+  );
+
+  const [activeTab, setActiveTab] = useState<AppTab>('pos');
+  const [cartQuantities, setCartQuantities] = useState<Record<string, number>>({});
+  const [cartOpen, setCartOpen] = useState(false);
+  const [activeReceipt, setActiveReceipt] = useState<{
+    sale: SaleRecord;
+    isNew: boolean;
+  } | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+
+  const t = STRINGS[lang];
+
+  useEffect(() => {
+    document.documentElement.lang = lang;
+    try {
+      localStorage.setItem(KEYS.lang, lang);
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [lang]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(KEYS.products, JSON.stringify(products));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [products]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(KEYS.sales, JSON.stringify(sales));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [sales]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(KEYS.seq, JSON.stringify(invoiceSeq));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [invoiceSeq]);
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = window.setTimeout(() => setToast(null), 2000);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
+
+  const cartItems = useMemo<CartItem[]>(() => {
+    const list: CartItem[] = [];
+    for (const product of products) {
+      const qty = cartQuantities[product.id];
+      if (qty && qty > 0) {
+        list.push({ product, quantity: qty });
+      }
+    }
+    return list;
+  }, [products, cartQuantities]);
+
+  const cartCount = useMemo(
+    () => cartItems.reduce((sum, item) => sum + item.quantity, 0),
+    [cartItems]
+  );
+
+  const cartSubtotal = useMemo(
+    () =>
+      cartItems.reduce(
+        (sum, item) => sum + item.product.price * item.quantity,
+        0
+      ),
+    [cartItems]
+  );
+
+  const handleLogin = () => {
+    try {
+      sessionStorage.setItem(KEYS.auth, '1');
+    } catch {
+      // Ignore
+    }
+    setIsAuthenticated(true);
+  };
+
+  const handleLogout = () => {
+    try {
+      sessionStorage.removeItem(KEYS.auth);
+    } catch {
+      // Ignore
+    }
+    setCartOpen(false);
+    setActiveReceipt(null);
+    setIsAuthenticated(false);
+  };
+
+  const handleIncrement = (product: Product) => {
+    if (product.stock <= 0) return;
+    setCartQuantities((prev) => ({
+      ...prev,
+      [product.id]: (prev[product.id] ?? 0) + 1,
+    }));
+  };
+
+  const handleIncrementById = (productId: string) => {
+    setCartQuantities((prev) => ({
+      ...prev,
+      [productId]: (prev[productId] ?? 0) + 1,
+    }));
+  };
+
+  const handleDecrement = (productId: string) => {
+    setCartQuantities((prev) => {
+      const current = prev[productId] ?? 0;
+      if (current <= 1) {
+        const next = { ...prev };
+        delete next[productId];
+        return next;
+      }
+      return { ...prev, [productId]: current - 1 };
+    });
+  };
+
+  const handleClearCart = () => {
+    setCartQuantities({});
+    setCartOpen(false);
+  };
+
+  const handleCompleteSale = (payload: {
+    discount: number;
+    paymentMethod: PaymentMethod;
+    received: number;
+    customerName?: string;
+  }) => {
+    const subtotal = cartSubtotal;
+    const total = Math.max(0, subtotal - payload.discount);
+    const change =
+      payload.paymentMethod === 'cash'
+        ? Math.max(0, payload.received - total)
+        : 0;
+
+    const record: SaleRecord = {
+      id: `s-${Date.now()}`,
+      invoiceNo: `#MS-${invoiceSeq}`,
+      createdAt: new Date().toISOString(),
+      items: cartItems.map(({ product, quantity }) => ({
+        productId: product.id,
+        nameBn: product.nameBn,
+        nameEn: product.nameEn,
+        unitBn: product.unitBn,
+        unitEn: product.unitEn,
+        price: product.price,
+        quantity,
+      })),
+      subtotal,
+      discount: payload.discount,
+      total,
+      paymentMethod: payload.paymentMethod,
+      received: payload.received,
+      change,
+      customerName: payload.customerName,
+    };
+
+    setSales((prev) => [record, ...prev]);
+    setInvoiceSeq((prev) => prev + 1);
+    setProducts((prev) =>
+      prev.map((p) => {
+        const sold = cartQuantities[p.id];
+        if (!sold) return p;
+        return { ...p, stock: Math.max(0, p.stock - sold) };
+      })
+    );
+    setCartQuantities({});
+    setCartOpen(false);
+    setActiveReceipt({ sale: record, isNew: true });
+  };
+
+  const handleSaveProduct = (product: Product) => {
+    setProducts((prev) => {
+      const exists = prev.some((p) => p.id === product.id);
+      if (exists) {
+        return prev.map((p) => (p.id === product.id ? product : p));
+      }
+      return [product, ...prev];
+    });
+    setToast(t.itemSaved);
+  };
+
+  const handleDeleteProduct = (productId: string) => {
+    setProducts((prev) => prev.filter((p) => p.id !== productId));
+    setCartQuantities((prev) => {
+      if (!(productId in prev)) return prev;
+      const next = { ...prev };
+      delete next[productId];
+      return next;
+    });
+    setToast(t.itemDeleted);
+  };
+
+  return (
+    <div className="min-h-dvh w-full max-w-[430px] mx-auto bg-[#F5F6F4] sm:shadow-[0_0_0_1px_rgba(17,24,20,0.08),0_24px_60px_-24px_rgba(17,24,20,0.22)] relative flex flex-col">
+      {!isAuthenticated ? (
+        <LoginView
+          lang={lang}
+          onChangeLang={setLang}
+          onLoginSuccess={handleLogin}
+        />
+      ) : (
+        <>
+          <header className="sticky top-0 z-30 h-[52px] px-3 bg-white/95 backdrop-blur-md border-b border-[#E2E5DF] flex items-center justify-between gap-3 no-print">
+            <div className="flex items-center gap-2 min-w-0">
+              <BrandLogo className="w-7 h-7 shrink-0" />
+              <span className="text-[17px] font-bold tracking-tight text-[#111814] whitespace-nowrap truncate">
+                {t.storeName}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-1 shrink-0">
+              <LanguageToggle lang={lang} onChange={setLang} />
+              <button
+                type="button"
+                onClick={handleLogout}
+                aria-label={t.logout}
+                title={t.logout}
+                className="w-10 h-10 -mr-1 flex items-center justify-center rounded-xl text-[#525D56] hover:text-[#111814] hover:bg-[#F3F4F1] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0B6B46]"
+              >
+                <LogOut className="w-[18px] h-[18px]" />
+              </button>
+            </div>
+          </header>
+
+          <main className="flex-1 no-print">
+            {activeTab === 'pos' && (
+              <PosGridView
+                lang={lang}
+                products={products}
+                cartQuantities={cartQuantities}
+                onIncrement={handleIncrement}
+                onDecrement={handleDecrement}
+                hasCartItems={cartCount > 0}
+              />
+            )}
+            {activeTab === 'sales' && (
+              <SalesView
+                lang={lang}
+                sales={sales}
+                onSelectSale={(sale) =>
+                  setActiveReceipt({ sale, isNew: false })
+                }
+              />
+            )}
+            {activeTab === 'items' && (
+              <ItemsView
+                lang={lang}
+                products={products}
+                onSaveProduct={handleSaveProduct}
+                onDeleteProduct={handleDeleteProduct}
+              />
+            )}
+          </main>
+
+          {activeTab === 'pos' && cartCount > 0 && !cartOpen && (
+            <div className="fixed bottom-[64px] left-1/2 -translate-x-1/2 w-full max-w-[430px] px-3 z-20 pointer-events-none no-print">
+              <button
+                type="button"
+                onClick={() => setCartOpen(true)}
+                className="pointer-events-auto w-full h-12 px-4 rounded-2xl bg-[#0B6B46] hover:bg-[#085437] active:scale-[0.98] text-white shadow-[0_10px_24px_-8px_rgba(11,107,70,0.55)] flex items-center justify-between transition-all duration-150"
+              >
+                <div className="flex items-center gap-2 text-[14.5px] font-semibold">
+                  <ShoppingBag className="w-[18px] h-[18px]" />
+                  <span>{t.itemsCount(cartCount)}</span>
+                  <span aria-hidden="true" className="text-white/60">
+                    ·
+                  </span>
+                  <span className="font-bold tabular-nums text-[15.5px]">
+                    {formatCurrency(cartSubtotal, lang)}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1 text-[14px] font-semibold whitespace-nowrap">
+                  <span>{t.checkout}</span>
+                  <ArrowRight className="w-4 h-4" />
+                </div>
+              </button>
+            </div>
+          )}
+
+          <BottomNav
+            lang={lang}
+            activeTab={activeTab}
+            onSelect={setActiveTab}
+          />
+
+          {cartOpen && (
+            <CartSheet
+              lang={lang}
+              items={cartItems}
+              onClose={() => setCartOpen(false)}
+              onIncrement={handleIncrementById}
+              onDecrement={handleDecrement}
+              onClear={handleClearCart}
+              onCompleteSale={handleCompleteSale}
+            />
+          )}
+
+          {activeReceipt && (
+            <ReceiptModal
+              lang={lang}
+              sale={activeReceipt.sale}
+              isNewSale={activeReceipt.isNew}
+              onClose={() => setActiveReceipt(null)}
+            />
+          )}
+
+          {toast && (
+            <div
+              role="status"
+              className="fixed top-[62px] left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-xl bg-[#111814] text-white text-[13px] font-semibold shadow-md whitespace-nowrap animate-fade-in no-print"
+            >
+              {toast}
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+export default App;
