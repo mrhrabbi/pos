@@ -59,9 +59,20 @@ export interface Product {
   artwork?: ArtworkKey;
 }
 
+export interface SerialUnit {
+  serialCode: string;
+  productId: string;
+  supplierBarcode: string;
+  status: 'available' | 'sold';
+  createdAt: string;
+  soldAt?: string;
+  invoiceNo?: string;
+}
+
 export interface CartItem {
   product: Product;
   quantity: number;
+  serialCodes?: string[];
 }
 
 export type PaymentMethod = 'cash' | 'bkash' | 'nagad' | 'due';
@@ -75,6 +86,7 @@ export interface SaleItem {
   costPrice?: number;
   price: number;
   quantity: number;
+  serialCodes?: string[];
 }
 
 export interface SaleRecord {
@@ -104,8 +116,11 @@ export interface ReceiveRecord {
   costPrice: number;
   price: number;
   isNewProduct: boolean;
+  serialCodes?: string[];
   receivedBy: string;
   createdAt: string;
 }
+
+export type ReceiptPaperSize = 'auto' | '58mm' | '80mm' | 'a4';
 
 export type AppTab = 'pos' | 'receive' | 'sales' | 'items';

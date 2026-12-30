@@ -5,6 +5,7 @@ import {
   Plus,
   ScanBarcode,
   Search,
+  ShieldCheck,
   Trash2,
   Usb,
   UserRound,
@@ -26,6 +27,8 @@ interface PosGridViewProps {
   scannerConnected: boolean;
   scannerDeviceName: string | null;
   webHidSupported: boolean;
+  storeOnlyMode: boolean;
+  onToggleStoreOnly: () => void;
   onConnectScanner: () => void;
   onBarcodeSubmit: (code: string) => void;
   onOpenCameraScanner: () => void;
@@ -45,6 +48,8 @@ export function PosGridView({
   scannerConnected,
   scannerDeviceName,
   webHidSupported,
+  storeOnlyMode,
+  onToggleStoreOnly,
   onConnectScanner,
   onBarcodeSubmit,
   onOpenCameraScanner,
@@ -115,6 +120,37 @@ export function PosGridView({
           </button>
         </div>
 
+        <button
+          type="button"
+          onClick={onToggleStoreOnly}
+          aria-pressed={storeOnlyMode}
+          className={`w-full px-2.5 py-2 rounded-xl border flex items-center justify-between gap-2 text-left transition-colors ${
+            storeOnlyMode
+              ? 'bg-[#EFFAF4] border-[#0B6B46]/40 text-[#0B6B46]'
+              : 'bg-white border-[#E2E5DF] text-[#525D56]'
+          }`}
+        >
+          <span className="flex items-center gap-1.5 text-[12.5px] font-semibold min-w-0">
+            <ShieldCheck className="w-4 h-4 shrink-0" />
+            <span className="truncate">{t.storeOnlyMode}</span>
+          </span>
+          <span className="flex items-center gap-2 shrink-0">
+            {storeOnlyMode && (
+              <span className="text-[11px] font-medium opacity-85 hidden sm:inline">
+                {t.storeOnlyOnHint}
+              </span>
+            )}
+            <span
+              className={`w-9 h-5 rounded-full p-0.5 transition-colors flex items-center ${
+                storeOnlyMode ? 'bg-[#0B6B46] justify-end' : 'bg-[#CBD2CC] justify-start'
+              }`}
+              aria-hidden="true"
+            >
+              <span className="w-4 h-4 rounded-full bg-white shadow-xs" />
+            </span>
+          </span>
+        </button>
+
         <form onSubmit={handleManualBarcode} className="flex items-center gap-1.5">
           <div className="relative flex-1">
             <Barcode
@@ -182,7 +218,7 @@ export function PosGridView({
           ) : (
             <>
               <div className="divide-y divide-[#ECEFE9] max-h-[260px] overflow-y-auto">
-                {cartItems.map(({ product, quantity }) => {
+                {cartItems.map(({ product, quantity, serialCodes }) => {
                   const name = lang === 'bn' ? product.nameBn : product.nameEn;
                   const unit = lang === 'bn' ? product.unitBn : product.unitEn;
                   const lineTotal = product.price * quantity;
@@ -198,6 +234,11 @@ export function PosGridView({
                         <p className="text-[11.5px] text-[#5B655F] tabular-nums">
                           {formatCurrency(product.price, lang)} / {unit}
                         </p>
+                        {serialCodes && serialCodes.length > 0 && (
+                          <p className="text-[10px] font-mono text-[#0B6B46] truncate mt-0.5">
+                            {t.serialLabelShort}: {serialCodes.join(', ')}
+                          </p>
+                        )}
                       </div>
 
                       <div className="flex items-center gap-1 shrink-0">

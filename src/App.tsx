@@ -11,6 +11,7 @@ import { PosGridView } from './components/PosGridView';
 import { ReceiptModal } from './components/ReceiptModal';
 import { ReceiveView } from './components/ReceiveView';
 import { SalesView } from './components/SalesView';
+import { SerialPrintModal } from './components/SerialPrintModal';
 import { INITIAL_PRODUCTS, normalizeStoredProducts } from './data/products';
 import { useBarcodeScanner } from './hooks/useBarcodeScanner';
 import { STRINGS, formatCurrency } from './i18n';
@@ -22,8 +23,10 @@ import type {
   Product,
   ReceiveRecord,
   SaleRecord,
+  SerialUnit,
 } from './types';
 import { playScanBeep } from './utils/audio';
+import { generateSerialBatch, isStoreSerialCode } from './utils/barcode';
 
 const KEYS = {
   auth: 'mir_store_auth_session',
@@ -32,6 +35,9 @@ const KEYS = {
   products: 'mir_store_products_v1',
   sales: 'mir_store_sales_v1',
   receives: 'mir_store_receives_v1',
+  serials: 'mir_store_serials_v1',
+  serialSeq: 'mir_store_serial_seq_v1',
+  storeOnly: 'mir_store_only_mode',
   seq: 'mir_store_invoice_seq_v1',
 } as const;
 
@@ -85,17 +91,31 @@ export function App() {
   const [receives, setReceives] = useState<ReceiveRecord[]>(() =>
     readStorage<ReceiveRecord[]>(KEYS.receives, [])
   );
+  const [serials, setSerials] = useState<SerialUnit[]>(() =>
+    readStorage<SerialUnit[]>(KEYS.serials, [])
+  );
+  const [serialSeq, setSerialSeq] = useState<number>(() =>
+    readStorage<number>(KEYS.serialSeq, 1001)
+  );
+  const [storeOnlyMode, setStoreOnlyMode] = useState<boolean>(() =>
+    readStorage<boolean>(KEYS.storeOnly, false)
+  );
   const [invoiceSeq, setInvoiceSeq] = useState<number>(() =>
     readStorage<number>(KEYS.seq, 1001)
   );
 
   const [activeTab, setActiveTab] = useState<AppTab>('pos');
   const [cartQuantities, setCartQuantities] = useState<Record<string, number>>({});
+  const [cartSerials, setCartSerials] = useState<Record<string, string[]>>({});
   const [cartOpen, setCartOpen] = useState(false);
   const [cameraScanOpen, setCameraScanOpen] = useState(false);
   const [activeReceipt, setActiveReceipt] = useState<{
     sale: SaleRecord;
     isNew: boolean;
+  } | null>(null);
+  const [serialPrintData, setSerialPrintData] = useState<{
+    product: Product;
+    codes: string[];
   } | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -106,7 +126,7 @@ export function App() {
     try {
       localStorage.setItem(KEYS.lang, lang);
     } catch {
-      // Ignore storage quota errors
+      // Ignore
     }
   }, [lang]);
 
@@ -114,7 +134,7 @@ export function App() {
     try {
       localStorage.setItem(KEYS.products, JSON.stringify(products));
     } catch {
-      // Ignore storage quota errors
+      // Ignore
     }
   }, [products]);
 
@@ -122,7 +142,7 @@ export function App() {
     try {
       localStorage.setItem(KEYS.sales, JSON.stringify(sales));
     } catch {
-      // Ignore storage quota errors
+      // Ignore
     }
   }, [sales]);
 
@@ -130,21 +150,45 @@ export function App() {
     try {
       localStorage.setItem(KEYS.receives, JSON.stringify(receives));
     } catch {
-      // Ignore storage quota errors
+      // Ignore
     }
   }, [receives]);
 
   useEffect(() => {
     try {
+      localStorage.setItem(KEYS.serials, JSON.stringify(serials));
+    } catch {
+      // Ignore
+    }
+  }, [serials]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(KEYS.serialSeq, JSON.stringify(serialSeq));
+    } catch {
+      // Ignore
+    }
+  }, [serialSeq]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(KEYS.storeOnly, JSON.stringify(storeOnlyMode));
+    } catch {
+      // Ignore
+    }
+  }, [storeOnlyMode]);
+
+  useEffect(() => {
+    try {
       localStorage.setItem(KEYS.seq, JSON.stringify(invoiceSeq));
     } catch {
-      // Ignore storage quota errors
+      // Ignore
     }
   }, [invoiceSeq]);
 
   useEffect(() => {
     if (!toast) return;
-    const timer = window.setTimeout(() => setToast(null), 2200);
+    const timer = window.setTimeout(() => setToast(null), 2600);
     return () => window.clearTimeout(timer);
   }, [toast]);
 
@@ -152,6 +196,59 @@ export function App() {
     (rawCode: string) => {
       const code = rawCode.trim();
       if (!code) return;
+
+      // 1. Mir Store unique single-use serial sticker check
+      if (isStoreSerialCode(code)) {
+        const normalized = code.toUpperCase();
+        const serial = serials.find(
+          (s) => s.serialCode.toUpperCase() === normalized
+        );
+        if (!serial) {
+          playScanBeep(false);
+          setToast(t.serialNotFound(normalized));
+          return;
+        }
+        if (serial.status === 'sold') {
+          playScanBeep(false);
+          setToast(t.serialAlreadySold(normalized));
+          return;
+        }
+        const alreadyInCart = Object.values(cartSerials).some((list) =>
+          list.includes(serial.serialCode)
+        );
+        if (alreadyInCart) {
+          playScanBeep(false);
+          setToast(t.serialAlreadyInCart(normalized));
+          return;
+        }
+        const product = products.find((p) => p.id === serial.productId);
+        if (!product) {
+          playScanBeep(false);
+          setToast(t.serialNotFound(normalized));
+          return;
+        }
+        const name = lang === 'bn' ? product.nameBn : product.nameEn;
+        playScanBeep(true);
+        setCartQuantities((prev) => ({
+          ...prev,
+          [product.id]: (prev[product.id] ?? 0) + 1,
+        }));
+        setCartSerials((prev) => ({
+          ...prev,
+          [product.id]: [...(prev[product.id] ?? []), serial.serialCode],
+        }));
+        setToast(t.serialAdded(name, serial.serialCode));
+        return;
+      }
+
+      // 2. If Store-Only Mode is ON, block ALL external / supplier barcodes!
+      if (storeOnlyMode) {
+        playScanBeep(false);
+        setToast(t.externalBarcodeBlocked);
+        return;
+      }
+
+      // 3. Regular catalog barcode lookup
       const found = products.find(
         (p) => p.barcode.trim().toLowerCase() === code.toLowerCase()
       );
@@ -173,7 +270,7 @@ export function App() {
       }));
       setToast(t.barcodeAdded(name));
     },
-    [products, lang, t]
+    [products, serials, cartSerials, storeOnlyMode, lang, t]
   );
 
   const handleGlobalHidScan = useCallback(
@@ -193,7 +290,8 @@ export function App() {
       (activeTab === 'pos' || activeTab === 'receive') &&
       !cartOpen &&
       !cameraScanOpen &&
-      !activeReceipt,
+      !activeReceipt &&
+      !serialPrintData,
     onScan: handleGlobalHidScan,
   });
 
@@ -202,11 +300,15 @@ export function App() {
     for (const product of products) {
       const qty = cartQuantities[product.id];
       if (qty && qty > 0) {
-        list.push({ product, quantity: qty });
+        list.push({
+          product,
+          quantity: qty,
+          serialCodes: cartSerials[product.id],
+        });
       }
     }
     return list;
-  }, [products, cartQuantities]);
+  }, [products, cartQuantities, cartSerials]);
 
   const cartCount = useMemo(
     () => cartItems.reduce((sum, item) => sum + item.quantity, 0),
@@ -244,6 +346,7 @@ export function App() {
     setCartOpen(false);
     setCameraScanOpen(false);
     setActiveReceipt(null);
+    setSerialPrintData(null);
     setIsAuthenticated(false);
   };
 
@@ -272,6 +375,15 @@ export function App() {
       }
       return { ...prev, [productId]: current - 1 };
     });
+    setCartSerials((prev) => {
+      const existing = prev[productId];
+      if (!existing || existing.length === 0) return prev;
+      const nextList = existing.slice(0, -1);
+      const next = { ...prev };
+      if (nextList.length === 0) delete next[productId];
+      else next[productId] = nextList;
+      return next;
+    });
   };
 
   const handleRemoveCartItem = (productId: string) => {
@@ -280,10 +392,17 @@ export function App() {
       delete next[productId];
       return next;
     });
+    setCartSerials((prev) => {
+      if (!(productId in prev)) return prev;
+      const next = { ...prev };
+      delete next[productId];
+      return next;
+    });
   };
 
   const handleClearCart = () => {
     setCartQuantities({});
+    setCartSerials({});
     setCartOpen(false);
   };
 
@@ -299,22 +418,30 @@ export function App() {
       payload.paymentMethod === 'cash'
         ? Math.max(0, payload.received - total)
         : 0;
+    const invoiceNo = `#MS-${invoiceSeq}`;
+    const soldAt = new Date().toISOString();
 
+    const soldSerialSet = new Set<string>();
     const record: SaleRecord = {
       id: `s-${Date.now()}`,
-      invoiceNo: `#MS-${invoiceSeq}`,
-      createdAt: new Date().toISOString(),
+      invoiceNo,
+      createdAt: soldAt,
       cashierName: currentUser,
-      items: cartItems.map(({ product, quantity }) => ({
-        productId: product.id,
-        nameBn: product.nameBn,
-        nameEn: product.nameEn,
-        unitBn: product.unitBn,
-        unitEn: product.unitEn,
-        costPrice: product.costPrice,
-        price: product.price,
-        quantity,
-      })),
+      items: cartItems.map(({ product, quantity, serialCodes }) => {
+        serialCodes?.forEach((c) => soldSerialSet.add(c));
+        return {
+          productId: product.id,
+          nameBn: product.nameBn,
+          nameEn: product.nameEn,
+          unitBn: product.unitBn,
+          unitEn: product.unitEn,
+          costPrice: product.costPrice,
+          price: product.price,
+          quantity,
+          serialCodes:
+            serialCodes && serialCodes.length > 0 ? serialCodes : undefined,
+        };
+      }),
       subtotal,
       discount: payload.discount,
       total,
@@ -323,6 +450,16 @@ export function App() {
       change,
       customerName: payload.customerName,
     };
+
+    if (soldSerialSet.size > 0) {
+      setSerials((prev) =>
+        prev.map((s) =>
+          soldSerialSet.has(s.serialCode)
+            ? { ...s, status: 'sold', soldAt, invoiceNo }
+            : s
+        )
+      );
+    }
 
     setSales((prev) => [record, ...prev]);
     setInvoiceSeq((prev) => prev + 1);
@@ -334,6 +471,7 @@ export function App() {
       })
     );
     setCartQuantities({});
+    setCartSerials({});
     setCartOpen(false);
     setActiveReceipt({ sale: record, isNew: true });
   };
@@ -343,22 +481,39 @@ export function App() {
     quantity: number;
     costPrice: number;
     price: number;
+    generateSerials: boolean;
   }) => {
     const target = products.find((p) => p.id === payload.productId);
     if (!target) return;
 
+    const updatedProduct: Product = {
+      ...target,
+      stock: target.stock + payload.quantity,
+      costPrice: payload.costPrice,
+      price: payload.price,
+    };
+
     setProducts((prev) =>
-      prev.map((p) =>
-        p.id === payload.productId
-          ? {
-              ...p,
-              stock: p.stock + payload.quantity,
-              costPrice: payload.costPrice,
-              price: payload.price,
-            }
-          : p
-      )
+      prev.map((p) => (p.id === payload.productId ? updatedProduct : p))
     );
+
+    let newCodes: string[] | undefined;
+    const now = new Date().toISOString();
+    if (payload.generateSerials) {
+      const batch = generateSerialBatch(serialSeq, payload.quantity);
+      newCodes = batch.codes;
+      setSerialSeq(batch.nextSeq);
+      setSerials((prev) => [
+        ...batch.codes.map<SerialUnit>((code) => ({
+          serialCode: code,
+          productId: target.id,
+          supplierBarcode: target.barcode,
+          status: 'available',
+          createdAt: now,
+        })),
+        ...prev,
+      ]);
+    }
 
     const record: ReceiveRecord = {
       id: `r-${Date.now()}`,
@@ -372,18 +527,48 @@ export function App() {
       costPrice: payload.costPrice,
       price: payload.price,
       isNewProduct: false,
+      serialCodes: newCodes,
       receivedBy: currentUser,
-      createdAt: new Date().toISOString(),
+      createdAt: now,
     };
     setReceives((prev) => [record, ...prev]);
     playScanBeep(true);
     setToast(
-      t.receiveSaved(lang === 'bn' ? target.nameBn : target.nameEn, payload.quantity)
+      t.receiveSaved(
+        lang === 'bn' ? target.nameBn : target.nameEn,
+        payload.quantity
+      )
     );
+    if (newCodes && newCodes.length > 0) {
+      setSerialPrintData({ product: updatedProduct, codes: newCodes });
+    }
   };
 
-  const handleReceiveNew = (product: Product, quantity: number) => {
+  const handleReceiveNew = (
+    product: Product,
+    quantity: number,
+    generateSerials: boolean
+  ) => {
     setProducts((prev) => [product, ...prev]);
+
+    let newCodes: string[] | undefined;
+    const now = new Date().toISOString();
+    if (generateSerials) {
+      const batch = generateSerialBatch(serialSeq, quantity);
+      newCodes = batch.codes;
+      setSerialSeq(batch.nextSeq);
+      setSerials((prev) => [
+        ...batch.codes.map<SerialUnit>((code) => ({
+          serialCode: code,
+          productId: product.id,
+          supplierBarcode: product.barcode,
+          status: 'available',
+          createdAt: now,
+        })),
+        ...prev,
+      ]);
+    }
+
     const record: ReceiveRecord = {
       id: `r-${Date.now()}`,
       productId: product.id,
@@ -396,14 +581,18 @@ export function App() {
       costPrice: product.costPrice,
       price: product.price,
       isNewProduct: true,
+      serialCodes: newCodes,
       receivedBy: currentUser,
-      createdAt: new Date().toISOString(),
+      createdAt: now,
     };
     setReceives((prev) => [record, ...prev]);
     playScanBeep(true);
     setToast(
       t.receiveSaved(lang === 'bn' ? product.nameBn : product.nameEn, quantity)
     );
+    if (newCodes && newCodes.length > 0) {
+      setSerialPrintData({ product, codes: newCodes });
+    }
   };
 
   const handleSaveProduct = (product: Product) => {
@@ -419,12 +608,7 @@ export function App() {
 
   const handleDeleteProduct = (productId: string) => {
     setProducts((prev) => prev.filter((p) => p.id !== productId));
-    setCartQuantities((prev) => {
-      if (!(productId in prev)) return prev;
-      const next = { ...prev };
-      delete next[productId];
-      return next;
-    });
+    handleRemoveCartItem(productId);
     setToast(t.itemDeleted);
   };
 
@@ -472,6 +656,8 @@ export function App() {
                 scannerConnected={scanner.isConnected}
                 scannerDeviceName={scanner.lastDeviceName}
                 webHidSupported={scanner.webHidSupported}
+                storeOnlyMode={storeOnlyMode}
+                onToggleStoreOnly={() => setStoreOnlyMode((v) => !v)}
                 onConnectScanner={() => void scanner.connectUsbScanner()}
                 onBarcodeSubmit={handleBarcodeLookup}
                 onOpenCameraScanner={() => setCameraScanOpen(true)}
@@ -490,6 +676,9 @@ export function App() {
                 scannerConnected={scanner.isConnected}
                 onReceiveExisting={handleReceiveExisting}
                 onReceiveNew={handleReceiveNew}
+                onPrintSerials={(product, codes) =>
+                  setSerialPrintData({ product, codes })
+                }
               />
             )}
             {activeTab === 'sales' && (
@@ -505,8 +694,12 @@ export function App() {
               <ItemsView
                 lang={lang}
                 products={products}
+                serials={serials}
                 onSaveProduct={handleSaveProduct}
                 onDeleteProduct={handleDeleteProduct}
+                onPrintSerials={(product, codes) =>
+                  setSerialPrintData({ product, codes })
+                }
               />
             )}
           </main>
@@ -574,10 +767,19 @@ export function App() {
             />
           )}
 
+          {serialPrintData && (
+            <SerialPrintModal
+              lang={lang}
+              product={serialPrintData.product}
+              serialCodes={serialPrintData.codes}
+              onClose={() => setSerialPrintData(null)}
+            />
+          )}
+
           {toast && (
             <div
               role="status"
-              className="fixed top-[62px] left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-xl bg-[#111814] text-white text-[13px] font-semibold shadow-md whitespace-nowrap max-w-[90vw] truncate animate-fade-in no-print"
+              className="fixed top-[62px] left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-xl bg-[#111814] text-white text-[13px] font-semibold shadow-md text-center max-w-[92vw] leading-snug animate-fade-in no-print"
             >
               {toast}
             </div>

@@ -20,7 +20,7 @@ import {
   getCategoryLabel,
   toLocalDigits,
 } from '../i18n';
-import type { BrandId, CategoryId, Language, Product } from '../types';
+import type { BrandId, CategoryId, Language, Product, SerialUnit } from '../types';
 import { generateEan13Barcode } from '../utils/barcode';
 import { compressImageFile } from '../utils/image';
 import { BarcodePrintModal } from './BarcodePrintModal';
@@ -32,8 +32,10 @@ import { ProductThumb } from './ProductThumb';
 interface ItemsViewProps {
   lang: Language;
   products: Product[];
+  serials: SerialUnit[];
   onSaveProduct: (product: Product) => void;
   onDeleteProduct: (productId: string) => void;
+  onPrintSerials: (product: Product, serialCodes: string[]) => void;
 }
 
 const EDITABLE_CATEGORIES = CATEGORIES.filter(
@@ -44,13 +46,26 @@ const EDITABLE_CATEGORIES = CATEGORIES.filter(
 export function ItemsView({
   lang,
   products,
+  serials,
   onSaveProduct,
   onDeleteProduct,
+  onPrintSerials,
 }: ItemsViewProps) {
   const t = STRINGS[lang];
   const [query, setQuery] = useState('');
   const [editing, setEditing] = useState<Product | 'new' | null>(null);
   const [printingProduct, setPrintingProduct] = useState<Product | null>(null);
+
+  const availableSerialsByProduct = useMemo(() => {
+    const map = new Map<string, string[]>();
+    for (const s of serials) {
+      if (s.status !== 'available') continue;
+      const list = map.get(s.productId);
+      if (list) list.push(s.serialCode);
+      else map.set(s.productId, [s.serialCode]);
+    }
+    return map;
+  }, [serials]);
 
   const existingBarcodes = useMemo(
     () => products.map((p) => p.barcode),
@@ -148,6 +163,25 @@ export function ItemsView({
                   <span className="font-bold text-[#0B6B46]">
                     {t.sellShort} {formatCurrency(product.price, lang)}/{unit}
                   </span>
+                  {(availableSerialsByProduct.get(product.id)?.length ?? 0) > 0 && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onPrintSerials(
+                            product,
+                            availableSerialsByProduct.get(product.id) ?? []
+                          )
+                        }
+                        className="font-semibold text-[#111814] underline decoration-[#0B6B46]/50"
+                      >
+                        {t.availableSerials(
+                          availableSerialsByProduct.get(product.id)?.length ?? 0
+                        )}
+                      </button>
+                    </>
+                  )}
                 </p>
               </div>
               <div className="flex items-center shrink-0">

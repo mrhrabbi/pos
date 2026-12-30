@@ -122,3 +122,25 @@ export function encodeBarcodeModules(rawValue: string): {
   bits += CODE128_PATTERNS[106]; // Stop
   return { modules: bits, format: 'code128', text: safe };
 }
+
+export const STORE_SERIAL_PREFIX = 'MS';
+
+export function isStoreSerialCode(code: string): boolean {
+  return /^MS\d{6,}$/i.test(code.trim());
+}
+
+export function formatSerialCode(seq: number): string {
+  return `${STORE_SERIAL_PREFIX}${String(seq).padStart(7, '0')}`;
+}
+
+export function generateSerialBatch(
+  startSeq: number,
+  count: number
+): { codes: string[]; nextSeq: number } {
+  const safeCount = Math.max(1, Math.min(200, Math.round(count)));
+  const codes: string[] = [];
+  for (let i = 0; i < safeCount; i++) {
+    codes.push(formatSerialCode(startSeq + i));
+  }
+  return { codes, nextSeq: startSeq + safeCount };
+}

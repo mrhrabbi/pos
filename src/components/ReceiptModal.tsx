@@ -7,7 +7,7 @@ import {
   getPaymentLabel,
   toLocalDigits,
 } from '../i18n';
-import type { Language, SaleRecord } from '../types';
+import type { Language, ReceiptPaperSize, SaleRecord } from '../types';
 import { BarcodeSvg } from './BarcodeSvg';
 import { BrandLogo } from './BrandLogo';
 
@@ -26,6 +26,7 @@ export function ReceiptModal({
 }: ReceiptModalProps) {
   const t = STRINGS[lang];
   const [copied, setCopied] = useState(false);
+  const [paperSize, setPaperSize] = useState<ReceiptPaperSize>('auto');
 
   useEffect(() => {
     document.body.dataset.printMode = 'receipt';
@@ -110,9 +111,10 @@ export function ReceiptModal({
 
         <div
           id="receipt-print-area"
+          data-paper-size={paperSize}
           className="flex-1 overflow-y-auto px-5 py-4 text-[#111814] bg-white"
         >
-          <div className="flex flex-col items-center text-center pb-3 border-b-2 border-[#111814]">
+          <div className="receipt-block flex flex-col items-center text-center pb-3 border-b-2 border-[#111814]">
             <BrandLogo className="w-10 h-10 mb-1.5" />
             <h2 className="text-[22px] font-bold leading-tight tracking-tight">
               {t.storeName}
@@ -175,7 +177,7 @@ export function ReceiptModal({
                 return (
                   <div
                     key={item.productId}
-                    className="py-1.5 grid grid-cols-[18px_1fr_auto_auto] gap-1.5 items-baseline text-[12.5px]"
+                    className="receipt-row py-1.5 grid grid-cols-[18px_1fr_auto_auto] gap-1.5 items-baseline text-[12.5px]"
                   >
                     <span className="text-[11px] text-[#626C66] tabular-nums">
                       {toLocalDigits(idx + 1, lang)}
@@ -187,6 +189,11 @@ export function ReceiptModal({
                       <p className="text-[10.5px] text-[#6B756F] leading-tight">
                         {unit}
                       </p>
+                      {item.serialCodes && item.serialCodes.length > 0 && (
+                        <p className="text-[9.5px] font-mono text-[#4A554E] leading-tight break-all">
+                          {item.serialCodes.join(', ')}
+                        </p>
+                      )}
                     </div>
                     <span className="text-right w-14 tabular-nums text-[11.5px] text-[#4A554E]">
                       {toLocalDigits(item.quantity, lang)}×
@@ -282,7 +289,36 @@ export function ReceiptModal({
           </div>
         </div>
 
-        <div className="p-3 bg-[#F8F9F7] border-t border-[#E6E9E4] flex items-center gap-2 no-print">
+        <div className="px-3 pt-2.5 pb-1 bg-[#F8F9F7] border-t border-[#E6E9E4] flex items-center justify-between gap-2 no-print">
+          <span className="text-[12px] font-semibold text-[#525D56] shrink-0">
+            {t.paperSizeLabel}
+          </span>
+          <div className="grid grid-cols-4 gap-1 flex-1 max-w-[240px]">
+            {(
+              [
+                { id: 'auto', label: t.paperAuto },
+                { id: '58mm', label: '58mm' },
+                { id: '80mm', label: '80mm' },
+                { id: 'a4', label: 'A4' },
+              ] as { id: ReceiptPaperSize; label: string }[]
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setPaperSize(opt.id)}
+                className={`h-7 rounded-md text-[11px] font-semibold transition-colors ${
+                  paperSize === opt.id
+                    ? 'bg-[#0B6B46] text-white'
+                    : 'bg-white border border-[#DCE0D9] text-[#525D56]'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="p-3 pt-2 bg-[#F8F9F7] flex items-center gap-2 no-print">
           <button
             type="button"
             onClick={() => void handleCopy()}

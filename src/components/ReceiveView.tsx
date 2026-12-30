@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   Minus,
   Plus,
+  Printer,
   ScanBarcode,
   Usb,
   X,
@@ -42,8 +43,14 @@ interface ReceiveViewProps {
     quantity: number;
     costPrice: number;
     price: number;
+    generateSerials: boolean;
   }) => void;
-  onReceiveNew: (product: Product, quantity: number) => void;
+  onReceiveNew: (
+    product: Product,
+    quantity: number,
+    generateSerials: boolean
+  ) => void;
+  onPrintSerials: (product: Product, serialCodes: string[]) => void;
 }
 
 const EDITABLE_CATEGORIES = CATEGORIES.filter(
@@ -61,10 +68,12 @@ export function ReceiveView({
   scannerConnected,
   onReceiveExisting,
   onReceiveNew,
+  onPrintSerials,
 }: ReceiveViewProps) {
   const t = STRINGS[lang];
   const [barcodeInput, setBarcodeInput] = useState('');
   const [scanOpen, setScanOpen] = useState(false);
+  const [generateSerials, setGenerateSerials] = useState(true);
 
   // Selected receive target after scan/lookup
   const [activeBarcode, setActiveBarcode] = useState<string | null>(null);
@@ -143,6 +152,7 @@ export function ReceiveView({
       quantity: qty,
       costPrice: cost,
       price: sell,
+      generateSerials,
     });
     resetForm();
   };
@@ -173,7 +183,7 @@ export function ReceiveView({
       stock: qtyVal,
       artwork: 'generic',
     };
-    onReceiveNew(prod, qtyVal);
+    onReceiveNew(prod, qtyVal, generateSerials);
     resetForm();
   };
 
@@ -378,6 +388,18 @@ export function ReceiveView({
               />
             </div>
           </div>
+
+          <label className="flex items-center gap-2.5 px-3 py-2.5 rounded-xl bg-[#EFFAF4] border border-[#CBEAD8] cursor-pointer">
+            <input
+              type="checkbox"
+              checked={generateSerials}
+              onChange={(e) => setGenerateSerials(e.target.checked)}
+              className="w-4 h-4 accent-[#0B6B46] shrink-0"
+            />
+            <span className="text-[12.5px] font-semibold text-[#0B6B46] leading-snug">
+              {t.generateSerialsLabel}
+            </span>
+          </label>
 
           <button
             type="submit"
@@ -602,6 +624,18 @@ export function ReceiveView({
             </div>
           )}
 
+          <label className="flex items-center gap-2.5 px-3 py-2.5 rounded-xl bg-[#EFFAF4] border border-[#CBEAD8] cursor-pointer">
+            <input
+              type="checkbox"
+              checked={generateSerials}
+              onChange={(e) => setGenerateSerials(e.target.checked)}
+              className="w-4 h-4 accent-[#0B6B46] shrink-0"
+            />
+            <span className="text-[12.5px] font-semibold text-[#0B6B46] leading-snug">
+              {t.generateSerialsLabel}
+            </span>
+          </label>
+
           <button
             type="submit"
             className="w-full h-11 rounded-xl bg-[#0B6B46] hover:bg-[#085437] text-white text-[15px] font-semibold"
@@ -663,13 +697,23 @@ export function ReceiveView({
                       <span>{rec.receivedBy}</span>
                     </p>
                   </div>
-                  <div className="text-right shrink-0 tabular-nums">
-                    <p className="text-[14.5px] font-bold text-[#0B6B46]">
+                  <div className="text-right shrink-0 tabular-nums flex flex-col items-end gap-1">
+                    <p className="text-[14.5px] font-bold text-[#0B6B46] leading-tight">
                       +{toLocalDigits(rec.quantity, lang)} {unit}
                     </p>
-                    <p className="text-[11.5px] text-[#525D56]">
+                    <p className="text-[11.5px] text-[#525D56] leading-tight">
                       {t.buyShort} {formatCurrency(rec.costPrice, lang)}
                     </p>
+                    {rec.serialCodes && rec.serialCodes.length > 0 && prod && (
+                      <button
+                        type="button"
+                        onClick={() => onPrintSerials(prod, rec.serialCodes!)}
+                        className="mt-0.5 inline-flex items-center gap-1 px-2 h-6 rounded-md bg-[#111814] text-white text-[10.5px] font-semibold"
+                      >
+                        <Printer className="w-3 h-3" />
+                        <span>{t.printSerials}</span>
+                      </button>
+                    )}
                   </div>
                 </div>
               );
