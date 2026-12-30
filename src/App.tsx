@@ -9,6 +9,7 @@ import { LanguageToggle } from './components/LanguageToggle';
 import { LoginView } from './components/LoginView';
 import { PosGridView } from './components/PosGridView';
 import { ReceiptModal } from './components/ReceiptModal';
+import { ReceiveView } from './components/ReceiveView';
 import { SalesView } from './components/SalesView';
 import { INITIAL_PRODUCTS, normalizeStoredProducts } from './data/products';
 import { useBarcodeScanner } from './hooks/useBarcodeScanner';
@@ -19,6 +20,7 @@ import type {
   Language,
   PaymentMethod,
   Product,
+  ReceiveRecord,
   SaleRecord,
 } from './types';
 import { playScanBeep } from './utils/audio';
@@ -29,6 +31,7 @@ const KEYS = {
   lang: 'mir_store_lang',
   products: 'mir_store_products_v1',
   sales: 'mir_store_sales_v1',
+  receives: 'mir_store_receives_v1',
   seq: 'mir_store_invoice_seq_v1',
 } as const;
 
@@ -79,6 +82,9 @@ export function App() {
   const [sales, setSales] = useState<SaleRecord[]>(() =>
     readStorage<SaleRecord[]>(KEYS.sales, [])
   );
+  const [receives, setReceives] = useState<ReceiveRecord[]>(() =>
+    readStorage<ReceiveRecord[]>(KEYS.receives, [])
+  );
   const [invoiceSeq, setInvoiceSeq] = useState<number>(() =>
     readStorage<number>(KEYS.seq, 1001)
   );
@@ -122,6 +128,14 @@ export function App() {
 
   useEffect(() => {
     try {
+      localStorage.setItem(KEYS.receives, JSON.stringify(receives));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [receives]);
+
+  useEffect(() => {
+    try {
       localStorage.setItem(KEYS.seq, JSON.stringify(invoiceSeq));
     } catch {
       // Ignore storage quota errors
@@ -162,14 +176,25 @@ export function App() {
     [products, lang, t]
   );
 
+  const handleGlobalHidScan = useCallback(
+    (code: string) => {
+      if (activeTab === 'receive') {
+        window.dispatchEvent(new CustomEvent('mir-receive-scan', { detail: code }));
+        return;
+      }
+      handleBarcodeLookup(code);
+    },
+    [activeTab, handleBarcodeLookup]
+  );
+
   const scanner = useBarcodeScanner({
     enabled:
       isAuthenticated &&
-      activeTab === 'pos' &&
+      (activeTab === 'pos' || activeTab === 'receive') &&
       !cartOpen &&
       !cameraScanOpen &&
       !activeReceipt,
-    onScan: handleBarcodeLookup,
+    onScan: handleGlobalHidScan,
   });
 
   const cartItems = useMemo<CartItem[]>(() => {
@@ -249,6 +274,14 @@ export function App() {
     });
   };
 
+  const handleRemoveCartItem = (productId: string) => {
+    setCartQuantities((prev) => {
+      const next = { ...prev };
+      delete next[productId];
+      return next;
+    });
+  };
+
   const handleClearCart = () => {
     setCartQuantities({});
     setCartOpen(false);
@@ -303,6 +336,74 @@ export function App() {
     setCartQuantities({});
     setCartOpen(false);
     setActiveReceipt({ sale: record, isNew: true });
+  };
+
+  const handleReceiveExisting = (payload: {
+    productId: string;
+    quantity: number;
+    costPrice: number;
+    price: number;
+  }) => {
+    const target = products.find((p) => p.id === payload.productId);
+    if (!target) return;
+
+    setProducts((prev) =>
+      prev.map((p) =>
+        p.id === payload.productId
+          ? {
+              ...p,
+              stock: p.stock + payload.quantity,
+              costPrice: payload.costPrice,
+              price: payload.price,
+            }
+          : p
+      )
+    );
+
+    const record: ReceiveRecord = {
+      id: `r-${Date.now()}`,
+      productId: target.id,
+      barcode: target.barcode,
+      nameBn: target.nameBn,
+      nameEn: target.nameEn,
+      unitBn: target.unitBn,
+      unitEn: target.unitEn,
+      quantity: payload.quantity,
+      costPrice: payload.costPrice,
+      price: payload.price,
+      isNewProduct: false,
+      receivedBy: currentUser,
+      createdAt: new Date().toISOString(),
+    };
+    setReceives((prev) => [record, ...prev]);
+    playScanBeep(true);
+    setToast(
+      t.receiveSaved(lang === 'bn' ? target.nameBn : target.nameEn, payload.quantity)
+    );
+  };
+
+  const handleReceiveNew = (product: Product, quantity: number) => {
+    setProducts((prev) => [product, ...prev]);
+    const record: ReceiveRecord = {
+      id: `r-${Date.now()}`,
+      productId: product.id,
+      barcode: product.barcode,
+      nameBn: product.nameBn,
+      nameEn: product.nameEn,
+      unitBn: product.unitBn,
+      unitEn: product.unitEn,
+      quantity,
+      costPrice: product.costPrice,
+      price: product.price,
+      isNewProduct: true,
+      receivedBy: currentUser,
+      createdAt: new Date().toISOString(),
+    };
+    setReceives((prev) => [record, ...prev]);
+    playScanBeep(true);
+    setToast(
+      t.receiveSaved(lang === 'bn' ? product.nameBn : product.nameEn, quantity)
+    );
   };
 
   const handleSaveProduct = (product: Product) => {
@@ -365,7 +466,9 @@ export function App() {
                 lang={lang}
                 currentUser={currentUser}
                 products={products}
+                cartItems={cartItems}
                 cartQuantities={cartQuantities}
+                cartSubtotal={cartSubtotal}
                 scannerConnected={scanner.isConnected}
                 scannerDeviceName={scanner.lastDeviceName}
                 webHidSupported={scanner.webHidSupported}
@@ -374,7 +477,19 @@ export function App() {
                 onOpenCameraScanner={() => setCameraScanOpen(true)}
                 onIncrement={handleIncrement}
                 onDecrement={handleDecrement}
-                hasCartItems={cartCount > 0}
+                onRemoveItem={handleRemoveCartItem}
+                onClearCart={handleClearCart}
+              />
+            )}
+            {activeTab === 'receive' && (
+              <ReceiveView
+                lang={lang}
+                currentUser={currentUser}
+                products={products}
+                receives={receives}
+                scannerConnected={scanner.isConnected}
+                onReceiveExisting={handleReceiveExisting}
+                onReceiveNew={handleReceiveNew}
               />
             )}
             {activeTab === 'sales' && (

@@ -92,4 +92,20 @@ export interface SaleRecord {
   customerName?: string;
 }
 
-export type AppTab = 'pos' | 'sales' | 'items';
+export interface ReceiveRecord {
+  id: string;
+  productId: string;
+  barcode: string;
+  nameBn: string;
+  nameEn: string;
+  unitBn: string;
+  unitEn: string;
+  quantity: number;
+  costPrice: number;
+  price: number;
+  isNewProduct: boolean;
+  receivedBy: string;
+  createdAt: string;
+}
+
+export type AppTab = 'pos' | 'receive' | 'sales' | 'items';

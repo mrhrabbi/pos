@@ -1,4 +1,4 @@
-import { Package, ReceiptText, Store } from 'lucide-react';
+import { Package, PackagePlus, ReceiptText, Store } from 'lucide-react';
 import { STRINGS } from '../i18n';
 import type { AppTab, Language } from '../types';
 
@@ -12,6 +12,7 @@ export function BottomNav({ lang, activeTab, onSelect }: BottomNavProps) {
   const t = STRINGS[lang];
   const items: { id: AppTab; label: string; icon: typeof Store }[] = [
     { id: 'pos', label: t.tabPos, icon: Store },
+    { id: 'receive', label: t.tabReceive, icon: PackagePlus },
     { id: 'sales', label: t.tabSales, icon: ReceiptText },
     { id: 'items', label: t.tabItems, icon: Package },
   ];
@@ -21,7 +22,7 @@ export function BottomNav({ lang, activeTab, onSelect }: BottomNavProps) {
       aria-label="Primary"
       className="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-[430px] z-30 bg-white/95 backdrop-blur-md border-t border-[#E2E5DF] no-print"
     >
-      <div className="grid grid-cols-3 h-[56px]">
+      <div className="grid grid-cols-4 h-[56px]">
         {items.map((item) => {
           const Icon = item.icon;
           const active = activeTab === item.id;

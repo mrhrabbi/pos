@@ -2,21 +2,27 @@ import { useMemo, useState, type FormEvent } from 'react';
 import {
   Barcode,
   Minus,
+  Plus,
   ScanBarcode,
   Search,
+  Trash2,
   Usb,
   UserRound,
   X,
 } from 'lucide-react';
+import { getBrandMeta } from '../data/brands';
 import { CATEGORIES, STRINGS, formatCurrency, toLocalDigits } from '../i18n';
-import type { CategoryId, Language, Product } from '../types';
+import type { CartItem, CategoryId, Language, Product } from '../types';
+import { BrandBadge } from './BrandBadge';
 import { ProductThumb } from './ProductThumb';
 
 interface PosGridViewProps {
   lang: Language;
   currentUser: string;
   products: Product[];
+  cartItems: CartItem[];
   cartQuantities: Record<string, number>;
+  cartSubtotal: number;
   scannerConnected: boolean;
   scannerDeviceName: string | null;
   webHidSupported: boolean;
@@ -25,14 +31,17 @@ interface PosGridViewProps {
   onOpenCameraScanner: () => void;
   onIncrement: (product: Product) => void;
   onDecrement: (productId: string) => void;
-  hasCartItems: boolean;
+  onRemoveItem: (productId: string) => void;
+  onClearCart: () => void;
 }
 
 export function PosGridView({
   lang,
   currentUser,
   products,
+  cartItems,
   cartQuantities,
+  cartSubtotal,
   scannerConnected,
   scannerDeviceName,
   webHidSupported,
@@ -41,7 +50,8 @@ export function PosGridView({
   onOpenCameraScanner,
   onIncrement,
   onDecrement,
-  hasCartItems,
+  onRemoveItem,
+  onClearCart,
 }: PosGridViewProps) {
   const t = STRINGS[lang];
   const [query, setQuery] = useState('');
@@ -56,10 +66,13 @@ export function PosGridView({
         return false;
       }
       if (!q) return true;
+      const brand = getBrandMeta(p.brandId);
       return (
         p.nameBn.toLowerCase().includes(q) ||
         p.nameEn.toLowerCase().includes(q) ||
-        p.barcode.toLowerCase().includes(q)
+        p.barcode.toLowerCase().includes(q) ||
+        brand.bn.toLowerCase().includes(q) ||
+        brand.en.toLowerCase().includes(q)
       );
     });
   }, [products, query, activeCategory]);
@@ -72,8 +85,10 @@ export function PosGridView({
     setBarcodeInput('');
   };
 
+  const totalCount = cartItems.reduce((sum, i) => sum + i.quantity, 0);
+
   return (
-    <div className={hasCartItems ? 'pb-36' : 'pb-20'}>
+    <div className={totalCount > 0 ? 'pb-36' : 'pb-20'}>
       <div className="px-3 pt-2.5 pb-2 space-y-2">
         <div className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl bg-white border border-[#E2E5DF]">
           <div className="flex items-center gap-1.5 text-[13px] font-semibold text-[#111814] min-w-0">
@@ -133,66 +148,174 @@ export function PosGridView({
           </button>
         </form>
 
-        <div className="relative">
-          <Search
-            className="w-[16px] h-[16px] text-[#6B756F] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
-            aria-hidden="true"
-          />
-          <input
-            type="search"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder={t.searchPlaceholder}
-            aria-label={t.searchPlaceholder}
-            className="w-full h-10 pl-9 pr-9 rounded-xl bg-white border border-[#E2E5DF] text-[14px] text-[#111814] placeholder:text-[#8A948D] focus:outline-none focus:border-[#0B6B46] focus:ring-2 focus:ring-[#0B6B46]/15 transition-colors [&::-webkit-search-cancel-button]:hidden"
-          />
-          {query && (
-            <button
-              type="button"
-              onClick={() => setQuery('')}
-              aria-label={t.clearSearch}
-              className="absolute right-0.5 top-0 w-10 h-10 flex items-center justify-center rounded-xl text-[#5B655F] hover:text-[#111814]"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          )}
-        </div>
-
-        <div
-          className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5 -mx-3 px-3"
-          role="tablist"
-          aria-label={t.category}
+        {/* Selected / Scanned Bill List ALWAYS at the top above the product list */}
+        <section
+          aria-label={t.selectedItemsTitle}
+          className="bg-white border border-[#DCE0D9] rounded-2xl overflow-hidden"
         >
-          {CATEGORIES.map((cat) => {
-            const active = activeCategory === cat.id;
-            return (
+          <div className="px-3 py-2 bg-[#F8F9F7] border-b border-[#E6E9E4] flex items-center justify-between gap-2">
+            <div className="flex items-baseline gap-1.5 min-w-0">
+              <h2 className="text-[13.5px] font-bold text-[#111814] whitespace-nowrap">
+                {t.selectedItemsTitle}
+              </h2>
+              {totalCount > 0 && (
+                <span className="text-[12px] text-[#5B655F] whitespace-nowrap">
+                  · {t.itemsCount(totalCount)}
+                </span>
+              )}
+            </div>
+            {totalCount > 0 && (
               <button
-                key={cat.id}
                 type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => setActiveCategory(cat.id)}
-                className={`h-8.5 px-3 rounded-lg text-[12.5px] font-semibold whitespace-nowrap shrink-0 transition-colors ${
-                  active
-                    ? 'bg-[#0B6B46] text-white'
-                    : 'bg-white border border-[#E2E5DF] text-[#3F4A43] hover:text-[#111814]'
-                }`}
+                onClick={onClearCart}
+                className="text-[12px] font-semibold text-[#B42318] px-2 py-0.5 rounded-md hover:bg-[#FEF3F2]"
               >
-                {cat[lang]}
+                {t.clearCart}
               </button>
-            );
-          })}
-        </div>
+            )}
+          </div>
 
-        <div className="flex items-center gap-1.5 text-[12px] text-[#5B655F] px-0.5">
-          <span>{t.itemsCount(filteredProducts.length)}</span>
-          <span aria-hidden="true">·</span>
-          <span>{t.tapToAdd}</span>
+          {cartItems.length === 0 ? (
+            <p className="px-3 py-4 text-center text-[12.5px] text-[#6B756F]">
+              {t.noSelectedItems}
+            </p>
+          ) : (
+            <>
+              <div className="divide-y divide-[#ECEFE9] max-h-[260px] overflow-y-auto">
+                {cartItems.map(({ product, quantity }) => {
+                  const name = lang === 'bn' ? product.nameBn : product.nameEn;
+                  const unit = lang === 'bn' ? product.unitBn : product.unitEn;
+                  const lineTotal = product.price * quantity;
+                  return (
+                    <div
+                      key={product.id}
+                      className="px-3 py-2 flex items-center gap-2"
+                    >
+                      <div className="flex-1 min-w-0">
+                        <p className="text-[13.5px] font-semibold text-[#111814] truncate">
+                          {name}
+                        </p>
+                        <p className="text-[11.5px] text-[#5B655F] tabular-nums">
+                          {formatCurrency(product.price, lang)} / {unit}
+                        </p>
+                      </div>
+
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => onDecrement(product.id)}
+                          aria-label={`Decrease ${name}`}
+                          className="w-7 h-7 rounded-lg bg-[#F2F4F0] border border-[#E1E5DE] flex items-center justify-center text-[#111814] active:scale-90 transition-transform"
+                        >
+                          <Minus className="w-3.5 h-3.5" strokeWidth={2.4} />
+                        </button>
+                        <span className="w-6 text-center text-[13.5px] font-bold text-[#111814] tabular-nums">
+                          {toLocalDigits(quantity, lang)}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => onIncrement(product)}
+                          aria-label={`Increase ${name}`}
+                          className="w-7 h-7 rounded-lg bg-[#0B6B46] text-white flex items-center justify-center active:scale-90 transition-transform"
+                        >
+                          <Plus className="w-3.5 h-3.5" strokeWidth={2.4} />
+                        </button>
+                      </div>
+
+                      <span className="w-[58px] text-right text-[13.5px] font-bold text-[#0B6B46] tabular-nums shrink-0">
+                        {formatCurrency(lineTotal, lang)}
+                      </span>
+
+                      <button
+                        type="button"
+                        onClick={() => onRemoveItem(product.id)}
+                        aria-label={`${t.removeItem} ${name}`}
+                        className="w-7 h-7 rounded-lg flex items-center justify-center text-[#8A948D] hover:text-[#B42318] hover:bg-[#FEF3F2] shrink-0"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="px-3 py-2 bg-[#EFFAF4] border-t border-[#CBEAD8] flex items-center justify-between text-[14px] font-bold">
+                <span className="text-[#1D2620]">{t.subtotal}</span>
+                <span className="text-[#0B6B46] tabular-nums text-[15.5px]">
+                  {formatCurrency(cartSubtotal, lang)}
+                </span>
+              </div>
+            </>
+          )}
+        </section>
+
+        {/* Search & Category filters for the vertical product list below */}
+        <div className="pt-1 space-y-2">
+          <div className="relative">
+            <Search
+              className="w-[16px] h-[16px] text-[#6B756F] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+              aria-hidden="true"
+            />
+            <input
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder={t.searchPlaceholder}
+              aria-label={t.searchPlaceholder}
+              className="w-full h-10 pl-9 pr-9 rounded-xl bg-white border border-[#E2E5DF] text-[14px] text-[#111814] placeholder:text-[#8A948D] focus:outline-none focus:border-[#0B6B46] focus:ring-2 focus:ring-[#0B6B46]/15 transition-colors [&::-webkit-search-cancel-button]:hidden"
+            />
+            {query && (
+              <button
+                type="button"
+                onClick={() => setQuery('')}
+                aria-label={t.clearSearch}
+                className="absolute right-0.5 top-0 w-10 h-10 flex items-center justify-center rounded-xl text-[#5B655F] hover:text-[#111814]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
+          </div>
+
+          <div
+            className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5 -mx-3 px-3"
+            role="tablist"
+            aria-label={t.category}
+          >
+            {CATEGORIES.map((cat) => {
+              const active = activeCategory === cat.id;
+              return (
+                <button
+                  key={cat.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setActiveCategory(cat.id)}
+                  className={`h-8.5 px-3 rounded-lg text-[12.5px] font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                    active
+                      ? 'bg-[#0B6B46] text-white'
+                      : 'bg-white border border-[#E2E5DF] text-[#3F4A43] hover:text-[#111814]'
+                  }`}
+                >
+                  {cat[lang]}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex items-center justify-between text-[12px] text-[#5B655F] px-0.5">
+            <span className="font-semibold text-[#1D2620]">
+              {t.productListTitle}
+            </span>
+            <span>
+              {t.itemsCount(filteredProducts.length)} · {t.tapToAdd}
+            </span>
+          </div>
         </div>
       </div>
 
+      {/* Single-column product list (NO product grid) */}
       {filteredProducts.length === 0 ? (
-        <div className="px-6 py-16 text-center">
+        <div className="px-6 py-12 text-center">
           <p className="text-[15px] font-semibold text-[#1D2620]">
             {t.noProductsFound}
           </p>
@@ -208,78 +331,77 @@ export function PosGridView({
           </button>
         </div>
       ) : (
-        <div className="grid grid-cols-4 gap-1.5 px-2.5">
+        <div className="mx-3 bg-white border border-[#E2E5DF] rounded-2xl overflow-hidden divide-y divide-[#ECEFE9]">
           {filteredProducts.map((product) => {
             const qty = cartQuantities[product.id] ?? 0;
             const name = lang === 'bn' ? product.nameBn : product.nameEn;
             const unit = lang === 'bn' ? product.unitBn : product.unitEn;
+            const brand = getBrandMeta(product.brandId);
             const outOfStock = product.stock <= 0;
 
             return (
-              <div
+              <button
                 key={product.id}
-                className={`relative rounded-xl border transition-colors duration-150 ${
-                  qty > 0
-                    ? 'border-[#0B6B46] bg-[#F1FAF5] ring-1 ring-[#0B6B46]'
-                    : 'border-[#E3E6E0] bg-white'
-                } ${outOfStock ? 'opacity-60' : ''}`}
+                type="button"
+                disabled={outOfStock}
+                onClick={() => onIncrement(product)}
+                className={`w-full px-3 py-2.5 flex items-center gap-2.5 text-left transition-colors active:bg-[#EFFAF4] disabled:opacity-55 disabled:cursor-not-allowed ${
+                  qty > 0 ? 'bg-[#F4FBF7]' : 'bg-white hover:bg-[#F8F9F7]'
+                }`}
               >
-                <button
-                  type="button"
-                  disabled={outOfStock}
-                  onClick={() => onIncrement(product)}
-                  aria-label={`${name} ${formatCurrency(product.price, lang)}`}
-                  className="w-full h-full flex flex-col p-1 text-left rounded-xl active:scale-[0.96] transition-transform duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0B6B46] disabled:cursor-not-allowed"
-                >
-                  <div className="relative w-full aspect-square rounded-lg overflow-hidden bg-[#F3F4F1]">
-                    <ProductThumb
-                      src={product.imageUrl}
-                      artwork={product.artwork}
-                      alt={name}
-                    />
-                    {outOfStock && (
-                      <div className="absolute inset-0 bg-white/75 flex items-center justify-center">
-                        <span className="text-[10px] font-bold text-[#B42318]">
-                          {t.outOfStock}
-                        </span>
-                      </div>
+                <div className="w-10 h-10 rounded-lg overflow-hidden bg-[#F3F4F1] shrink-0">
+                  <ProductThumb
+                    src={product.imageUrl}
+                    artwork={product.artwork}
+                    alt={name}
+                  />
+                </div>
+
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    {brand.id !== 'local' && (
+                      <BrandBadge brandId={product.brandId} size="xs" />
                     )}
-                  </div>
-
-                  <div className="pt-1.5 px-0.5 pb-0.5 flex flex-col flex-1 w-full min-w-0">
-                    <span className="text-[11px] leading-[1.22] font-semibold text-[#111814] line-clamp-2 break-words">
+                    <p className="text-[14px] font-semibold text-[#111814] truncate">
                       {name}
-                    </span>
-                    <div className="mt-auto pt-1 flex items-baseline justify-between gap-0.5 w-full min-w-0">
-                      <span className="text-[12px] leading-none font-bold text-[#0B6B46] tabular-nums shrink-0">
-                        {formatCurrency(product.price, lang)}
-                      </span>
-                      <span className="text-[9.5px] leading-none text-[#6B756F] truncate">
-                        {unit}
-                      </span>
-                    </div>
+                    </p>
                   </div>
-                </button>
-
-                {qty > 0 && (
-                  <>
+                  <p className="text-[11.5px] text-[#5B655F] flex items-center gap-1.5 truncate mt-0.5">
+                    <span className="font-mono">{product.barcode}</span>
+                    <span aria-hidden="true">·</span>
                     <span
-                      aria-hidden="true"
-                      className="pointer-events-none absolute top-1.5 right-1.5 min-w-[20px] h-[20px] px-1 rounded-md bg-[#0B6B46] text-white text-[11px] font-bold flex items-center justify-center tabular-nums leading-none shadow-xs"
+                      className={
+                        outOfStock || product.stock <= 5
+                          ? 'text-[#B42318] font-semibold'
+                          : ''
+                      }
                     >
-                      {toLocalDigits(qty, lang)}
+                      {outOfStock
+                        ? t.outOfStock
+                        : `${t.stock} ${toLocalDigits(product.stock, lang)}`}
                     </span>
-                    <button
-                      type="button"
-                      onClick={() => onDecrement(product.id)}
-                      aria-label={`Remove one ${name}`}
-                      className="absolute top-1.5 left-1.5 w-[22px] h-[22px] rounded-md bg-white/95 border border-[#CBD3CE] text-[#111814] flex items-center justify-center shadow-xs active:scale-90 transition-transform"
-                    >
-                      <Minus className="w-3 h-3" strokeWidth={2.6} />
-                    </button>
-                  </>
-                )}
-              </div>
+                  </p>
+                </div>
+
+                <div className="text-right shrink-0">
+                  <p className="text-[14px] font-bold text-[#0B6B46] tabular-nums leading-tight">
+                    {formatCurrency(product.price, lang)}
+                  </p>
+                  <p className="text-[11px] text-[#6B756F] leading-tight">
+                    {unit}
+                  </p>
+                </div>
+
+                <span
+                  className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 tabular-nums text-[12.5px] font-bold ${
+                    qty > 0
+                      ? 'bg-[#0B6B46] text-white'
+                      : 'bg-[#F2F4F0] text-[#111814] border border-[#E1E5DE]'
+                  }`}
+                >
+                  {qty > 0 ? toLocalDigits(qty, lang) : <Plus className="w-4 h-4" />}
+                </span>
+              </button>
             );
           })}
         </div>
