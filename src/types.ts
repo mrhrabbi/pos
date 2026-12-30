@@ -121,6 +121,47 @@ export interface ReceiveRecord {
   createdAt: string;
 }
 
+export interface ShiftEvent {
+  event: 'login' | 'logout';
+  at: string;
+}
+
+export interface StockAuditRow {
+  productId: string;
+  nameBn: string;
+  nameEn: string;
+  unitBn: string;
+  unitEn: string;
+  systemStock: number;
+  countedStock: number;
+  diff: number;
+}
+
+export interface ClosedShiftRecord {
+  id: string;
+  dateKey: string; // YYYY-MM-DD
+  monthKey: string; // YYYY-MM
+  cashierName: string;
+  closedAt: string;
+  loginCount: number;
+  logoutCount: number;
+  events: ShiftEvent[];
+  orderCount: number;
+  totalSales: number;
+  totalCost: number;
+  totalDiscount: number;
+  netProfit: number;
+  cashSales: number;
+  digitalSales: number;
+  dueSales: number;
+  openingCash: number;
+  expectedCash: number;
+  countedCash: number;
+  cashDiff: number;
+  stockAudits: StockAuditRow[];
+  stockMismatchCount: number;
+}
+
 export type ReceiptPaperSize = 'auto' | '58mm' | '80mm' | 'a4';
 
 export type AppTab = 'pos' | 'receive' | 'sales' | 'items';

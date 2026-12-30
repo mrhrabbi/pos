@@ -18,15 +18,22 @@ import { STRINGS, formatCurrency } from './i18n';
 import type {
   AppTab,
   CartItem,
+  ClosedShiftRecord,
   Language,
   PaymentMethod,
   Product,
   ReceiveRecord,
   SaleRecord,
   SerialUnit,
+  ShiftEvent,
 } from './types';
 import { playScanBeep } from './utils/audio';
 import { generateSerialBatch, isStoreSerialCode } from './utils/barcode';
+
+function getTodayKey(): string {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+}
 
 const KEYS = {
   auth: 'mir_store_auth_session',
@@ -38,6 +45,8 @@ const KEYS = {
   serials: 'mir_store_serials_v1',
   serialSeq: 'mir_store_serial_seq_v1',
   storeOnly: 'mir_store_only_mode',
+  shiftEvents: 'mir_store_shift_events_v1',
+  archive: 'mir_store_shift_archive_v1',
   seq: 'mir_store_invoice_seq_v1',
 } as const;
 
@@ -102,6 +111,23 @@ export function App() {
   );
   const [invoiceSeq, setInvoiceSeq] = useState<number>(() =>
     readStorage<number>(KEYS.seq, 1001)
+  );
+  const [shiftEventsMap, setShiftEventsMap] = useState<
+    Record<string, ShiftEvent[]>
+  >(() => readStorage<Record<string, ShiftEvent[]>>(KEYS.shiftEvents, {}));
+  const [archivedShifts, setArchivedShifts] = useState<ClosedShiftRecord[]>(
+    () => readStorage<ClosedShiftRecord[]>(KEYS.archive, [])
+  );
+
+  const todayKey = getTodayKey();
+  const shiftKey = `${todayKey}:${currentUser}`;
+  const todayShiftEvents = shiftEventsMap[shiftKey] ?? [];
+  const closedToday = useMemo(
+    () =>
+      archivedShifts.find(
+        (s) => s.dateKey === todayKey && s.cashierName === currentUser
+      ),
+    [archivedShifts, todayKey, currentUser]
   );
 
   const [activeTab, setActiveTab] = useState<AppTab>('pos');
@@ -185,6 +211,22 @@ export function App() {
       // Ignore
     }
   }, [invoiceSeq]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(KEYS.shiftEvents, JSON.stringify(shiftEventsMap));
+    } catch {
+      // Ignore
+    }
+  }, [shiftEventsMap]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(KEYS.archive, JSON.stringify(archivedShifts));
+    } catch {
+      // Ignore
+    }
+  }, [archivedShifts]);
 
   useEffect(() => {
     if (!toast) return;
@@ -324,6 +366,18 @@ export function App() {
     [cartItems]
   );
 
+  const appendShiftEvent = useCallback(
+    (user: string, event: 'login' | 'logout') => {
+      const key = `${getTodayKey()}:${user}`;
+      const entry: ShiftEvent = { event, at: new Date().toISOString() };
+      setShiftEventsMap((prev) => ({
+        ...prev,
+        [key]: [...(prev[key] ?? []), entry],
+      }));
+    },
+    []
+  );
+
   const handleLogin = (username: string) => {
     const cleanUser = username.trim() || 'admin';
     try {
@@ -334,9 +388,11 @@ export function App() {
     }
     setCurrentUser(cleanUser);
     setIsAuthenticated(true);
+    appendShiftEvent(cleanUser, 'login');
   };
 
   const handleLogout = () => {
+    appendShiftEvent(currentUser, 'logout');
     try {
       sessionStorage.removeItem(KEYS.auth);
       sessionStorage.removeItem(KEYS.user);
@@ -348,6 +404,18 @@ export function App() {
     setActiveReceipt(null);
     setSerialPrintData(null);
     setIsAuthenticated(false);
+  };
+
+  const handleCloseShift = (record: ClosedShiftRecord) => {
+    setArchivedShifts((prev) => {
+      const exists = prev.some(
+        (s) =>
+          s.dateKey === record.dateKey && s.cashierName === record.cashierName
+      );
+      if (exists) return prev;
+      return [record, ...prev];
+    });
+    setToast(t.shiftClosedToast);
   };
 
   const handleIncrement = (product: Product) => {
@@ -412,6 +480,10 @@ export function App() {
     received: number;
     customerName?: string;
   }) => {
+    if (closedToday) {
+      setToast(t.shiftClosedLockedSell);
+      return;
+    }
     const subtotal = cartSubtotal;
     const total = Math.max(0, subtotal - payload.discount);
     const change =
@@ -684,10 +756,17 @@ export function App() {
             {activeTab === 'sales' && (
               <SalesView
                 lang={lang}
+                currentUser={currentUser}
+                todayKey={todayKey}
                 sales={sales}
+                products={products}
+                shiftEvents={todayShiftEvents}
+                archivedShifts={archivedShifts}
+                closedToday={closedToday}
                 onSelectSale={(sale) =>
                   setActiveReceipt({ sale, isNew: false })
                 }
+                onCloseShift={handleCloseShift}
               />
             )}
             {activeTab === 'items' && (
@@ -704,7 +783,15 @@ export function App() {
             )}
           </main>
 
-          {activeTab === 'pos' && cartCount > 0 && !cartOpen && (
+          {activeTab === 'pos' && closedToday && (
+            <div className="fixed bottom-[64px] left-1/2 -translate-x-1/2 w-full max-w-[430px] px-3 z-20 no-print">
+              <div className="w-full h-11 px-3 rounded-xl bg-[#FEF3F2] border border-[#FECDCA] text-[#B42318] text-[12.5px] font-bold flex items-center justify-center">
+                {t.shiftClosedLockedSell}
+              </div>
+            </div>
+          )}
+
+          {activeTab === 'pos' && !closedToday && cartCount > 0 && !cartOpen && (
             <div className="fixed bottom-[64px] left-1/2 -translate-x-1/2 w-full max-w-[430px] px-3 z-20 pointer-events-none no-print">
               <button
                 type="button"
