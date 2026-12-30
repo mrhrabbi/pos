@@ -31,7 +31,8 @@ interface OnlineShopViewProps {
   offers: Offer[];
   isLoggedIn: boolean;
   onChangeLang: (lang: Language) => void;
-  onBack: () => void;
+  onBackToPos: () => void;
+  onGoToLogin: () => void;
 }
 
 export function OnlineShopView({
@@ -41,13 +42,13 @@ export function OnlineShopView({
   offers,
   isLoggedIn,
   onChangeLang,
-  onBack,
+  onBackToPos,
+  onGoToLogin,
 }: OnlineShopViewProps) {
   const t = STRINGS[lang];
   const [query, setQuery] = useState('');
   const [activeCategory, setActiveCategory] = useState<CategoryId>('all');
   const [offersOnly, setOffersOnly] = useState(false);
-  const [inStockOnly, setInStockOnly] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
 
   const activeOffers = useMemo(
@@ -67,7 +68,6 @@ export function OnlineShopView({
           return false;
         }
         if (offersOnly && !offerMatch) return false;
-        if (inStockOnly && product.stock <= 0) return false;
         if (!q) return true;
         const brand = getBrandMeta(product.brandId);
         return (
@@ -77,10 +77,10 @@ export function OnlineShopView({
           brand.en.toLowerCase().includes(q)
         );
       });
-  }, [products, activeOffers, query, activeCategory, offersOnly, inStockOnly]);
+  }, [products, activeOffers, query, activeCategory, offersOnly]);
 
   const handleCopyShopLink = async () => {
-    const url = `${window.location.origin}${window.location.pathname}#shop`;
+    const url = `${window.location.origin}/`;
     try {
       await navigator.clipboard.writeText(url);
       setCopiedLink(true);
@@ -94,14 +94,16 @@ export function OnlineShopView({
     <div className="min-h-dvh flex flex-col bg-[#F5F6F4] pb-8">
       <header className="sticky top-0 z-30 h-[56px] px-3 bg-white/95 backdrop-blur-md border-b border-[#E2E5DF] flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
-          <button
-            type="button"
-            onClick={onBack}
-            aria-label={isLoggedIn ? t.close : t.onlineShopBackLogin}
-            className="w-9 h-9 -ml-1 rounded-xl flex items-center justify-center text-[#111814] hover:bg-[#F3F4F1] shrink-0"
-          >
-            <ArrowLeft className="w-5 h-5" />
-          </button>
+          {isLoggedIn && (
+            <button
+              type="button"
+              onClick={onBackToPos}
+              aria-label={t.close}
+              className="w-9 h-9 -ml-1 rounded-xl flex items-center justify-center text-[#111814] hover:bg-[#F3F4F1] shrink-0"
+            >
+              <ArrowLeft className="w-5 h-5" />
+            </button>
+          )}
           <BrandLogo className="w-7 h-7 shrink-0" />
           <div className="min-w-0">
             <h1 className="text-[15.5px] font-bold text-[#111814] leading-tight truncate">
@@ -131,7 +133,7 @@ export function OnlineShopView({
         </div>
       </header>
 
-      <div className="px-3 pt-3 space-y-3">
+      <div className="px-3 pt-3 space-y-3 flex-1">
         {copiedLink && (
           <div className="px-3 py-2 rounded-xl bg-[#111814] text-white text-[12px] font-semibold text-center">
             {t.onlineShopLinkCopied}
@@ -192,7 +194,7 @@ export function OnlineShopView({
           </section>
         )}
 
-        {/* Search & Filters */}
+        {/* Search & Filters (no barcode mention, no stock counts) */}
         <div className="space-y-2">
           <div className="relative">
             <Search
@@ -203,8 +205,8 @@ export function OnlineShopView({
               type="search"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder={t.searchPlaceholder}
-              aria-label={t.searchPlaceholder}
+              placeholder={t.onlineShopSearchPlaceholder}
+              aria-label={t.onlineShopSearchPlaceholder}
               className="w-full h-10 pl-9 pr-9 rounded-xl bg-white border border-[#E2E5DF] text-[14px] text-[#111814] placeholder:text-[#8A948D] focus:outline-none focus:border-[#0B6B46] focus:ring-2 focus:ring-[#0B6B46]/15 [&::-webkit-search-cancel-button]:hidden"
             />
             {query && (
@@ -240,7 +242,7 @@ export function OnlineShopView({
           </div>
 
           <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5">
+            {activeOffers.length > 0 ? (
               <button
                 type="button"
                 onClick={() => setOffersOnly((v) => !v)}
@@ -252,25 +254,16 @@ export function OnlineShopView({
               >
                 {t.onlineShopOffersOnly}
               </button>
-              <button
-                type="button"
-                onClick={() => setInStockOnly((v) => !v)}
-                className={`h-7 px-2.5 rounded-lg text-[11.5px] font-semibold border transition-colors ${
-                  inStockOnly
-                    ? 'bg-[#0B6B46] border-[#0B6B46] text-white'
-                    : 'bg-white border-[#E2E5DF] text-[#3F4A43]'
-                }`}
-              >
-                {t.onlineShopInStockOnly}
-              </button>
-            </div>
+            ) : (
+              <span />
+            )}
             <span className="text-[11.5px] text-[#5B655F] font-medium tabular-nums">
               {t.itemsCount(enrichedProducts.length)}
             </span>
           </div>
         </div>
 
-        {/* Storefront Product Cards (2-col clean grid for public online shop) */}
+        {/* Public Storefront Grid — no stock quantity, no barcodes */}
         {enrichedProducts.length === 0 ? (
           <div className="bg-white border border-[#E2E5DF] rounded-2xl px-6 py-12 text-center">
             <p className="text-[14.5px] font-semibold text-[#1D2620]">
@@ -282,7 +275,6 @@ export function OnlineShopView({
                 setQuery('');
                 setActiveCategory('all');
                 setOffersOnly(false);
-                setInStockOnly(false);
               }}
               className="mt-3 h-9 px-4 rounded-xl bg-white border border-[#DCE0D9] text-[13px] font-semibold text-[#0B6B46]"
             >
@@ -295,7 +287,6 @@ export function OnlineShopView({
               const name = lang === 'bn' ? product.nameBn : product.nameEn;
               const unit = lang === 'bn' ? product.unitBn : product.unitEn;
               const brand = getBrandMeta(product.brandId);
-              const outOfStock = product.stock <= 0;
 
               return (
                 <article
@@ -315,11 +306,6 @@ export function OnlineShopView({
                           : `-${formatCurrency(offerMatch.offer.discountValue, lang)}`}
                       </span>
                     )}
-                    {outOfStock && (
-                      <span className="absolute inset-0 bg-black/45 flex items-center justify-center text-white text-[12px] font-bold">
-                        {t.outOfStock}
-                      </span>
-                    )}
                   </div>
 
                   <div className="p-2.5 flex-1 flex flex-col justify-between gap-1.5">
@@ -334,39 +320,23 @@ export function OnlineShopView({
                       </h3>
                     </div>
 
-                    <div className="space-y-1">
-                      <div className="flex items-baseline gap-1.5 flex-wrap">
-                        <span className="text-[15.5px] font-bold text-[#0B6B46] tabular-nums">
-                          {formatCurrency(
-                            offerMatch
-                              ? offerMatch.discountedPrice
-                              : product.price,
-                            lang
-                          )}
-                        </span>
-                        {offerMatch && (
-                          <span className="text-[11.5px] text-[#8A948D] line-through tabular-nums">
-                            {formatCurrency(product.price, lang)}
-                          </span>
+                    <div className="flex items-baseline gap-1.5 flex-wrap">
+                      <span className="text-[15.5px] font-bold text-[#0B6B46] tabular-nums">
+                        {formatCurrency(
+                          offerMatch
+                            ? offerMatch.discountedPrice
+                            : product.price,
+                          lang
                         )}
-                        <span className="text-[11px] text-[#5B655F]">
-                          / {unit}
+                      </span>
+                      {offerMatch && (
+                        <span className="text-[11.5px] text-[#8A948D] line-through tabular-nums">
+                          {formatCurrency(product.price, lang)}
                         </span>
-                      </div>
-
-                      <p
-                        className={`text-[11.5px] font-semibold tabular-nums ${
-                          outOfStock
-                            ? 'text-[#B42318]'
-                            : product.stock <= 5
-                              ? 'text-[#B54708]'
-                              : 'text-[#525D56]'
-                        }`}
-                      >
-                        {outOfStock
-                          ? t.outOfStock
-                          : `${t.stock}: ${toLocalDigits(product.stock, lang)} ${unit}`}
-                      </p>
+                      )}
+                      <span className="text-[11px] text-[#5B655F]">
+                        / {unit}
+                      </span>
                     </div>
                   </div>
                 </article>
@@ -374,11 +344,21 @@ export function OnlineShopView({
             })}
           </div>
         )}
-
-        <footer className="pt-2 text-center text-[11.5px] text-[#6B756F]">
-          <p>{t.storePhone}</p>
-        </footer>
       </div>
+
+      <footer className="pt-5 px-3 text-center space-y-2">
+        <p className="text-[12px] text-[#6B756F]">{t.storePhone}</p>
+        <a
+          href="/login"
+          onClick={(e) => {
+            e.preventDefault();
+            onGoToLogin();
+          }}
+          className="inline-block text-[11.5px] font-semibold text-[#6B756F] hover:text-[#0B6B46] underline underline-offset-2 transition-colors"
+        >
+          {t.onlineShopBackLogin}
+        </a>
+      </footer>
     </div>
   );
 }

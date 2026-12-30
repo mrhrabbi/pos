@@ -39,7 +39,15 @@ import type {
 } from './types';
 import { playScanBeep } from './utils/audio';
 import { generateSerialBatch, isStoreSerialCode } from './utils/barcode';
-import { getActiveOffersForDate } from './utils/offers';
+
+function isLoginPathname(): boolean {
+  try {
+    const clean = window.location.pathname.replace(/\/+$/, '');
+    return clean === '/login' || clean === '/pos';
+  } catch {
+    return false;
+  }
+}
 
 function getTodayKey(): string {
   const now = new Date();
@@ -99,13 +107,9 @@ export function App() {
     }
   });
 
-  const [showOnlineShop, setShowOnlineShop] = useState<boolean>(() => {
-    try {
-      return window.location.hash === '#shop';
-    } catch {
-      return false;
-    }
-  });
+  const [route, setRoute] = useState<'shop' | 'login'>(() =>
+    isLoginPathname() ? 'login' : 'shop'
+  );
 
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => {
     try {
@@ -199,10 +203,6 @@ export function App() {
   );
 
   const todayKey = getTodayKey();
-  const activeOffersCount = useMemo(
-    () => getActiveOffersForDate(offers, todayKey).length,
-    [offers, todayKey]
-  );
 
   // Day-level Final Shift Close lock (once per day across all cashiers)
   const closedToday = useMemo(
@@ -229,32 +229,29 @@ export function App() {
   const t = STRINGS[lang];
   const isHydratingFromStorage = useRef(false);
 
-  // Sync URL hash (#shop) so customers can share/bookmark the online shop directly
+  // Sync pathname routing (/ = public Online Shop, /login = Staff Login / POS)
   useEffect(() => {
-    const onHashChange = () => {
-      setShowOnlineShop(window.location.hash === '#shop');
+    const onPopState = () => {
+      setRoute(isLoginPathname() ? 'login' : 'shop');
     };
-    window.addEventListener('hashchange', onHashChange);
-    return () => window.removeEventListener('hashchange', onHashChange);
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
-  const openOnlineShop = () => {
-    setShowOnlineShop(true);
+  const navigateTo = useCallback((next: 'shop' | 'login') => {
+    setRoute(next);
+    const targetPath = next === 'login' ? '/login' : '/';
     try {
-      window.history.replaceState(null, '', '#shop');
+      if (window.location.pathname !== targetPath) {
+        window.history.pushState(null, '', targetPath);
+      }
     } catch {
       // Ignore
     }
-  };
+  }, []);
 
-  const closeOnlineShop = () => {
-    setShowOnlineShop(false);
-    try {
-      window.history.replaceState(null, '', window.location.pathname + window.location.search);
-    } catch {
-      // Ignore
-    }
-  };
+  const openOnlineShop = useCallback(() => navigateTo('shop'), [navigateTo]);
+  const openLoginRoute = useCallback(() => navigateTo('login'), [navigateTo]);
 
   // Real-time cross-tab synchronization via localStorage 'storage' event
   useEffect(() => {
@@ -592,7 +589,7 @@ export function App() {
   const scanner = useBarcodeScanner({
     enabled:
       isAuthenticated &&
-      !showOnlineShop &&
+      route === 'login' &&
       (activeTab === 'pos' || activeTab === 'receive') &&
       !cartOpen &&
       !logoutModalOpen &&
@@ -666,7 +663,7 @@ export function App() {
     setCurrentRole(user.role);
     setActiveTab('pos');
     setIsAuthenticated(true);
-    closeOnlineShop();
+    openLoginRoute();
     appendShiftEvent(user.username, 'login');
   };
 
@@ -1036,7 +1033,7 @@ export function App() {
 
   return (
     <div className="min-h-dvh w-full max-w-[430px] mx-auto bg-[#F5F6F4] sm:shadow-[0_0_0_1px_rgba(17,24,20,0.08),0_24px_60px_-24px_rgba(17,24,20,0.22)] relative flex flex-col">
-      {showOnlineShop ? (
+      {route === 'shop' ? (
         <OnlineShopView
           lang={lang}
           todayKey={todayKey}
@@ -1044,12 +1041,12 @@ export function App() {
           offers={offers}
           isLoggedIn={isAuthenticated}
           onChangeLang={setLang}
-          onBack={closeOnlineShop}
+          onBackToPos={openLoginRoute}
+          onGoToLogin={openLoginRoute}
         />
       ) : !isAuthenticated ? (
         <LoginView
           lang={lang}
-          activeOfferCount={activeOffersCount}
           onChangeLang={setLang}
           onLoginSuccess={handleLogin}
           onOpenOnlineShop={openOnlineShop}

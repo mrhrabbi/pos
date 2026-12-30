@@ -238,7 +238,7 @@ export function AdminDashboardView({
         <button
           type="button"
           onClick={() => {
-            const url = `${window.location.origin}${window.location.pathname}`;
+            const url = `${window.location.origin}/login`;
             try {
               void navigator.clipboard.writeText(url);
               setCopiedUrl(true);
