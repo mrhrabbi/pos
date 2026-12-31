@@ -42,7 +42,11 @@ interface ShiftCloseViewProps {
   refunds: RefundRecord[];
   products: Product[];
   closedToday?: ClosedShiftRecord;
+  isShiftOpen: boolean;
+  shiftBlockReason: 'none' | 'final_closed' | 'paused' | 'outside_hours';
   onCloseShift: (record: ClosedShiftRecord) => void;
+  onOpenShift: () => void;
+  onPauseCloseShift: () => void;
   onViewReport: (record: ClosedShiftRecord) => void;
 }
 
@@ -58,13 +62,18 @@ export function ShiftCloseView({
   refunds,
   products,
   closedToday,
+  isShiftOpen,
+  shiftBlockReason,
   onCloseShift,
+  onOpenShift,
+  onPauseCloseShift,
   onViewReport,
 }: ShiftCloseViewProps) {
   const t = STRINGS[lang];
   const [countedCashInput, setCountedCashInput] = useState('');
   const [countedStocks, setCountedStocks] = useState<Record<string, string>>({});
   const [confirming, setConfirming] = useState(false);
+  const [confirmReopen, setConfirmReopen] = useState(false);
 
   const todayCounters = useMemo(
     () => counterSessions.filter((c) => c.dateKey === todayKey),
@@ -305,7 +314,7 @@ export function ShiftCloseView({
     onCloseShift(record);
   };
 
-  if (closedToday) {
+  if (shiftBlockReason === 'final_closed' && closedToday) {
     const cashOk = closedToday.cashDiff === 0;
     const stockOk = closedToday.stockMismatchCount === 0;
     return (
@@ -362,6 +371,42 @@ export function ShiftCloseView({
             <Printer className="w-4 h-4" />
             <span>{t.archiveViewReport}</span>
           </button>
+
+          {role === 'super_admin' &&
+            (!confirmReopen ? (
+              <button
+                type="button"
+                onClick={() => setConfirmReopen(true)}
+                className="w-full h-10 rounded-xl bg-white border border-[#0B6B46]/40 text-[#0B6B46] text-[13.5px] font-bold"
+              >
+                {t.shiftReopenBtn}
+              </button>
+            ) : (
+              <div className="p-3 rounded-xl bg-[#FFF6ED] border border-[#FEDF89] space-y-2">
+                <p className="text-[12.5px] font-semibold text-[#B54708] text-center leading-snug">
+                  {t.shiftReopenConfirm}
+                </p>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setConfirmReopen(false)}
+                    className="h-9 rounded-lg bg-white border border-[#DCE0D9] text-[13px] font-semibold text-[#111814]"
+                  >
+                    {t.cancel}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setConfirmReopen(false);
+                      onOpenShift();
+                    }}
+                    className="h-9 rounded-lg bg-[#0B6B46] text-white text-[13px] font-bold"
+                  >
+                    {t.shiftOpenBtn}
+                  </button>
+                </div>
+              </div>
+            ))}
         </div>
 
         <div className="bg-white border border-[#E2E5DF] rounded-2xl p-3.5 space-y-2">
@@ -403,15 +448,62 @@ export function ShiftCloseView({
 
   return (
     <div className="space-y-3">
-      {/* Bangladesh Shift Window Banner */}
-      <div className="rounded-xl bg-[#EFFAF4] border border-[#B7E2C9] px-3 py-2 flex items-start gap-2 text-[12px] text-[#0B6B46]">
-        <Clock className="w-4 h-4 shrink-0 mt-0.5" />
-        <div className="min-w-0 leading-snug">
-          <p className="font-bold">
-            {t.bdShiftWindowLabel} · {formatBdTime(new Date(), lang)}
-          </p>
-          <p className="text-[#3F4A43] mt-0.5">{t.bdShiftWindowNote}</p>
+      {/* Bangladesh Shift Window & Super Admin Shift Open/Close Controls */}
+      <div
+        className={`rounded-2xl border p-3.5 space-y-2.5 text-[12px] ${
+          isShiftOpen
+            ? 'bg-[#EFFAF4] border-[#B7E2C9] text-[#0B6B46]'
+            : 'bg-[#FFF6ED] border-[#FEDF89] text-[#B54708]'
+        }`}
+      >
+        <div className="flex items-start gap-2">
+          <Clock className="w-4 h-4 shrink-0 mt-0.5" />
+          <div className="min-w-0 leading-snug flex-1">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <p className="font-bold">{t.bdShiftWindowLabel}</p>
+              <span
+                className={`px-2 py-0.5 rounded-md text-[10.5px] font-bold ${
+                  isShiftOpen
+                    ? 'bg-white text-[#0B6B46]'
+                    : 'bg-white text-[#B42318]'
+                }`}
+              >
+                {isShiftOpen
+                  ? t.shiftStatusOpen
+                  : shiftBlockReason === 'paused'
+                    ? t.shiftStatusPaused
+                    : shiftBlockReason === 'final_closed'
+                      ? t.shiftStatusClosed
+                      : t.bdOutsideShiftWindow.split('।')[0]}
+              </span>
+            </div>
+            <p className="text-[#3F4A43] mt-0.5">
+              {t.bdCurrentTimePrefix}: {formatBdTime(new Date(), lang)}
+            </p>
+            <p className="text-[#3F4A43] mt-0.5">{t.bdShiftWindowNote}</p>
+          </div>
         </div>
+
+        {role === 'super_admin' && (
+          <div className="grid grid-cols-2 gap-2 pt-1">
+            <button
+              type="button"
+              disabled={isShiftOpen}
+              onClick={onOpenShift}
+              className="h-9 rounded-xl bg-[#0B6B46] text-white text-[12.5px] font-bold disabled:opacity-40 disabled:cursor-not-allowed"
+            >
+              {t.shiftOpenBtn}
+            </button>
+            <button
+              type="button"
+              disabled={!isShiftOpen}
+              onClick={onPauseCloseShift}
+              className="h-9 rounded-xl bg-white border border-[#B42318]/40 text-[#B42318] text-[12.5px] font-bold disabled:opacity-40 disabled:cursor-not-allowed"
+            >
+              {t.shiftPauseCloseBtn}
+            </button>
+          </div>
+        )}
       </div>
 
       {/* All Cashiers Consolidated Summary */}

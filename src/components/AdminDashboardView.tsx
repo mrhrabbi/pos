@@ -34,7 +34,7 @@ import type {
   SaleRecord,
   UserProfile,
 } from '../types';
-import { getBdDateKeyFromIso } from '../utils/bdTime';
+import { formatBdTime, getBdDateKeyFromIso } from '../utils/bdTime';
 import { getActiveOffersForDate } from '../utils/offers';
 
 interface AdminDashboardViewProps {
@@ -47,6 +47,10 @@ interface AdminDashboardViewProps {
   offers: Offer[];
   activeSessions: ActiveSession[];
   userProfiles: Record<string, UserProfile>;
+  isShiftOpen: boolean;
+  shiftBlockReason: 'none' | 'final_closed' | 'paused' | 'outside_hours';
+  onOpenShift: () => void;
+  onPauseCloseShift: () => void;
   onSaveOffer: (offer: Offer) => void;
   onToggleOffer: (offerId: string) => void;
   onDeleteOffer: (offerId: string) => void;
@@ -63,6 +67,10 @@ export function AdminDashboardView({
   offers,
   activeSessions,
   userProfiles,
+  isShiftOpen,
+  shiftBlockReason,
+  onOpenShift,
+  onPauseCloseShift,
   onSaveOffer,
   onToggleOffer,
   onDeleteOffer,
@@ -270,6 +278,61 @@ export function AdminDashboardView({
           </p>
         </div>
       </div>
+
+      {/* Super Admin Shift Open / Close Control */}
+      <section
+        className={`rounded-2xl border p-3.5 space-y-2.5 ${
+          isShiftOpen
+            ? 'bg-[#EFFAF4] border-[#B7E2C9]'
+            : 'bg-[#FFF6ED] border-[#FEDF89]'
+        }`}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <h3 className="text-[14px] font-bold text-[#111814] flex items-center gap-1.5">
+              <Clock className="w-4 h-4 text-[#0B6B46]" />
+              <span>{t.shiftControlTitle}</span>
+            </h3>
+            <p className="text-[11.5px] text-[#525D56] mt-0.5">
+              {t.bdCurrentTimePrefix}: {formatBdTime(new Date(), lang)}
+            </p>
+          </div>
+          <span
+            className={`px-2 py-0.5 rounded-md text-[11px] font-bold whitespace-nowrap ${
+              isShiftOpen
+                ? 'bg-white text-[#0B6B46]'
+                : 'bg-white text-[#B42318]'
+            }`}
+          >
+            {isShiftOpen
+              ? t.shiftStatusOpen
+              : shiftBlockReason === 'paused'
+                ? t.shiftStatusPaused
+                : shiftBlockReason === 'final_closed'
+                  ? t.shiftStatusClosed
+                  : t.shiftStatusPaused}
+          </span>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            disabled={isShiftOpen}
+            onClick={onOpenShift}
+            className="h-10 rounded-xl bg-[#0B6B46] text-white text-[13px] font-bold disabled:opacity-40 disabled:cursor-not-allowed"
+          >
+            {t.shiftOpenBtn}
+          </button>
+          <button
+            type="button"
+            disabled={!isShiftOpen}
+            onClick={onPauseCloseShift}
+            className="h-10 rounded-xl bg-white border border-[#B42318]/40 text-[#B42318] text-[13px] font-bold disabled:opacity-40 disabled:cursor-not-allowed"
+          >
+            {t.shiftPauseCloseBtn}
+          </button>
+        </div>
+      </section>
 
       {/* Super Admin Daily Cashier & Counter Audit (100% Auto-Computed) */}
       <section className="bg-white border border-[#E2E5DF] rounded-2xl p-3.5 space-y-2.5">

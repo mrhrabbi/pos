@@ -37,6 +37,7 @@ import type {
   RefundRecord,
   SaleRecord,
   SerialUnit,
+  ShiftControlState,
   ShiftEvent,
   UserProfile,
   UserRole,
@@ -80,6 +81,7 @@ const KEYS = {
   offers: 'mir_store_offers_v1',
   activeSessions: 'mir_store_active_sessions_v1',
   profiles: 'mir_store_user_profiles_v1',
+  shiftControl: 'mir_store_shift_control_v1',
   seq: 'mir_store_invoice_seq_v1',
 } as const;
 
@@ -217,9 +219,12 @@ export function App() {
   const [userProfiles, setUserProfiles] = useState<Record<string, UserProfile>>(
     () => readStorage<Record<string, UserProfile>>(KEYS.profiles, {})
   );
+  const [shiftControl, setShiftControl] = useState<ShiftControlState | null>(
+    () => readStorage<ShiftControlState | null>(KEYS.shiftControl, null)
+  );
   const [profileModalOpen, setProfileModalOpen] = useState(false);
 
-  // Use Bangladesh Standard Time (Asia/Dhaka) date key everywhere
+  // Use Bangladesh Standard Time (UTC+6) date key everywhere
   const todayKey = getBdTodayKey();
 
   const currentProfile = userProfiles[currentUser.toLowerCase()];
@@ -237,11 +242,28 @@ export function App() {
   const needsCounterOpen =
     isAuthenticated && currentRole === 'cashier' && !activeCounter;
 
-  // Day-level Final Shift Close lock (once per BST day across all cashiers)
+  // Day-level Final Shift Close record for today (BST)
   const closedToday = useMemo(
     () => archivedShifts.find((s) => s.dateKey === todayKey),
     [archivedShifts, todayKey]
   );
+
+  // Live effective shift state: Super Admin explicit Open/Close overrides time window & final lock
+  const todayShiftControl =
+    shiftControl && shiftControl.dateKey === todayKey ? shiftControl : null;
+
+  const shiftBlockReason: 'none' | 'final_closed' | 'paused' | 'outside_hours' =
+    todayShiftControl?.status === 'open'
+      ? 'none'
+      : todayShiftControl?.status === 'paused'
+        ? 'paused'
+        : closedToday
+          ? 'final_closed'
+          : isWithinBdShiftWindow()
+            ? 'none'
+            : 'outside_hours';
+
+  const isShiftOpen = shiftBlockReason === 'none';
 
   const [activeTab, setActiveTab] = useState<AppTab>('pos');
   const [cartQuantities, setCartQuantities] = useState<Record<string, number>>({});
@@ -351,6 +373,11 @@ export function App() {
               e.newValue
                 ? (JSON.parse(e.newValue) as Record<string, UserProfile>)
                 : {}
+            );
+            break;
+          case KEYS.shiftControl:
+            setShiftControl(
+              e.newValue ? (JSON.parse(e.newValue) as ShiftControlState) : null
             );
             break;
           default:
@@ -552,6 +579,19 @@ export function App() {
   }, [userProfiles]);
 
   useEffect(() => {
+    if (isHydratingFromStorage.current) return;
+    try {
+      if (shiftControl) {
+        localStorage.setItem(KEYS.shiftControl, JSON.stringify(shiftControl));
+      } else {
+        localStorage.removeItem(KEYS.shiftControl);
+      }
+    } catch {
+      // Ignore
+    }
+  }, [shiftControl]);
+
+  useEffect(() => {
     if (!toast) return;
     const timer = window.setTimeout(() => setToast(null), 2600);
     return () => window.clearTimeout(timer);
@@ -735,12 +775,14 @@ export function App() {
   };
 
   const handleOpenCounter = (openingFloatCash: number) => {
-    if (closedToday) {
-      setToast(t.bdFinalClosedNoReopen);
-      return;
-    }
-    if (!isWithinBdShiftWindow()) {
-      setToast(t.bdOutsideShiftWindow);
+    if (!isShiftOpen) {
+      setToast(
+        shiftBlockReason === 'final_closed'
+          ? t.bdFinalClosedNoReopen
+          : shiftBlockReason === 'paused'
+            ? t.bdShiftPausedNotice
+            : t.bdOutsideShiftWindow
+      );
       return;
     }
     const openedAt = new Date().toISOString();
@@ -825,12 +867,39 @@ export function App() {
     handleForceLogoutNoCounter();
   };
 
+  const handleAdminOpenShift = () => {
+    if (currentRole !== 'super_admin') return;
+    setShiftControl({
+      dateKey: getBdTodayKey(),
+      status: 'open',
+      updatedAt: new Date().toISOString(),
+      updatedBy: currentUser,
+    });
+    setToast(t.shiftOpenedToast);
+  };
+
+  const handleAdminPauseCloseShift = () => {
+    if (currentRole !== 'super_admin') return;
+    setShiftControl({
+      dateKey: getBdTodayKey(),
+      status: 'paused',
+      updatedAt: new Date().toISOString(),
+      updatedBy: currentUser,
+    });
+    setToast(t.shiftPausedToast);
+  };
+
   const handleCloseShift = (record: ClosedShiftRecord) => {
     setArchivedShifts((prev) => {
-      const exists = prev.some((s) => s.dateKey === record.dateKey);
-      if (exists) return prev;
+      const idx = prev.findIndex((s) => s.dateKey === record.dateKey);
+      if (idx >= 0) {
+        const next = [...prev];
+        next[idx] = record;
+        return next;
+      }
       return [record, ...prev];
     });
+    setShiftControl(null);
     setToast(t.shiftClosedToast);
   };
 
@@ -960,16 +1029,18 @@ export function App() {
     received: number;
     customerName?: string;
   }) => {
-    if (closedToday) {
-      setToast(t.shiftClosedLockedSell);
+    if (!isShiftOpen) {
+      setToast(
+        shiftBlockReason === 'final_closed'
+          ? t.shiftClosedLockedSell
+          : shiftBlockReason === 'paused'
+            ? t.bdShiftPausedNotice
+            : t.bdOutsideShiftWindow
+      );
       return;
     }
     if (currentRole === 'cashier' && !activeCounter) {
       setToast(t.counterRequiredForPos);
-      return;
-    }
-    if (currentRole === 'cashier' && !isWithinBdShiftWindow()) {
-      setToast(t.bdOutsideShiftWindow);
       return;
     }
     const subtotal = cartSubtotal;
@@ -1198,7 +1269,8 @@ export function App() {
           username={currentUser}
           role={currentRole}
           userProfile={currentProfile}
-          isFinalShiftClosedToday={Boolean(closedToday)}
+          canOpenCounter={isShiftOpen}
+          blockReason={shiftBlockReason}
           onChangeLang={setLang}
           onOpenCounter={handleOpenCounter}
           onCancelLogout={handleForceLogoutNoCounter}
@@ -1319,10 +1391,14 @@ export function App() {
                 counterSessions={counterSessions}
                 archivedShifts={archivedShifts}
                 closedToday={closedToday}
+                isShiftOpen={isShiftOpen}
+                shiftBlockReason={shiftBlockReason}
                 onSelectSale={(sale) =>
                   setActiveReceipt({ sale, isNew: false })
                 }
                 onCloseShift={handleCloseShift}
+                onOpenShift={handleAdminOpenShift}
+                onPauseCloseShift={handleAdminPauseCloseShift}
               />
             )}
             {activeTab === 'items' && (
@@ -1348,6 +1424,10 @@ export function App() {
                 offers={offers}
                 activeSessions={activeSessions}
                 userProfiles={userProfiles}
+                isShiftOpen={isShiftOpen}
+                shiftBlockReason={shiftBlockReason}
+                onOpenShift={handleAdminOpenShift}
+                onPauseCloseShift={handleAdminPauseCloseShift}
                 onSaveOffer={handleSaveOffer}
                 onToggleOffer={handleToggleOffer}
                 onDeleteOffer={handleDeleteOffer}
@@ -1356,15 +1436,19 @@ export function App() {
             )}
           </main>
 
-          {activeTab === 'pos' && closedToday && (
+          {activeTab === 'pos' && !isShiftOpen && (
             <div className="fixed bottom-[64px] left-1/2 -translate-x-1/2 w-full max-w-[430px] px-3 z-20 no-print">
-              <div className="w-full h-11 px-3 rounded-xl bg-[#FEF3F2] border border-[#FECDCA] text-[#B42318] text-[12.5px] font-bold flex items-center justify-center">
-                {t.shiftClosedLockedSell}
+              <div className="w-full h-11 px-3 rounded-xl bg-[#FEF3F2] border border-[#FECDCA] text-[#B42318] text-[12px] font-bold flex items-center justify-center text-center">
+                {shiftBlockReason === 'final_closed'
+                  ? t.shiftClosedLockedSell
+                  : shiftBlockReason === 'paused'
+                    ? t.shiftStatusPaused
+                    : t.bdOutsideShiftWindow.split('।')[0]}
               </div>
             </div>
           )}
 
-          {activeTab === 'pos' && !closedToday && cartCount > 0 && !cartOpen && (
+          {activeTab === 'pos' && isShiftOpen && cartCount > 0 && !cartOpen && (
             <div className="fixed bottom-[64px] left-1/2 -translate-x-1/2 w-full max-w-[430px] px-3 z-20 pointer-events-none no-print">
               <button
                 type="button"

@@ -1,9 +1,9 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { Banknote, Clock, Lock, LogOut, ShieldCheck } from 'lucide-react';
 import { getRoleLabel } from '../data/users';
 import { STRINGS, formatCurrency } from '../i18n';
 import type { Language, UserProfile, UserRole } from '../types';
-import { formatBdTime, isWithinBdShiftWindow } from '../utils/bdTime';
+import { formatBdTime } from '../utils/bdTime';
 import { BrandLogo } from './BrandLogo';
 import { LanguageToggle } from './LanguageToggle';
 
@@ -12,7 +12,8 @@ interface CounterOpenViewProps {
   username: string;
   role: UserRole;
   userProfile?: UserProfile;
-  isFinalShiftClosedToday: boolean;
+  canOpenCounter: boolean;
+  blockReason: 'none' | 'final_closed' | 'paused' | 'outside_hours';
   onChangeLang: (lang: Language) => void;
   onOpenCounter: (openingFloatCash: number) => void;
   onCancelLogout: () => void;
@@ -25,7 +26,8 @@ export function CounterOpenView({
   username,
   role,
   userProfile,
-  isFinalShiftClosedToday,
+  canOpenCounter,
+  blockReason,
   onChangeLang,
   onOpenCounter,
   onCancelLogout,
@@ -33,16 +35,21 @@ export function CounterOpenView({
   const t = STRINGS[lang];
   const [floatInput, setFloatInput] = useState('');
   const [error, setError] = useState(false);
+  const [now, setNow] = useState(() => new Date());
 
-  const withinShiftHours = isWithinBdShiftWindow();
-  const canOpen = withinShiftHours && !isFinalShiftClosedToday;
+  // Keep live Bangladesh clock updated every 15 seconds
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(new Date()), 15_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
   const parsedFloat = Math.max(0, Math.round(Number(floatInput) || 0));
   const displayName = userProfile?.displayName?.trim() || username;
   const designation = userProfile?.designation?.trim() || getRoleLabel(role, lang);
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
-    if (!canOpen) return;
+    if (!canOpenCounter) return;
     if (
       floatInput.trim() === '' ||
       Number(floatInput) < 0 ||
@@ -94,29 +101,36 @@ export function CounterOpenView({
           </p>
         </div>
 
-        {/* Bangladesh shift window info banner */}
+        {/* Live Bangladesh shift window info banner */}
         <div className="mb-3 rounded-xl bg-white border border-[#E2E5DF] px-3 py-2 flex items-start gap-2 text-[12px] text-[#3F4A43]">
           <Clock className="w-4 h-4 text-[#0B6B46] shrink-0 mt-0.5" />
           <div className="min-w-0 leading-snug">
             <p className="font-bold text-[#111814]">{t.bdShiftWindowLabel}</p>
             <p className="text-[#5B655F] mt-0.5">
-              {t.bdCurrentTimePrefix}: {formatBdTime(new Date(), lang)}
+              {t.bdCurrentTimePrefix}: {formatBdTime(now, lang)}
             </p>
           </div>
         </div>
 
-        {isFinalShiftClosedToday ? (
-          <div className="bg-[#FEF3F2] border border-[#FECDCA] rounded-2xl p-5 text-center space-y-2">
-            <Lock className="w-6 h-6 text-[#B42318] mx-auto" />
-            <p className="text-[14px] font-bold text-[#B42318] leading-snug">
-              {t.bdFinalClosedNoReopen}
-            </p>
-          </div>
-        ) : !withinShiftHours ? (
-          <div className="bg-[#FFF6ED] border border-[#FEDF89] rounded-2xl p-5 text-center space-y-2">
-            <Clock className="w-6 h-6 text-[#B54708] mx-auto" />
-            <p className="text-[14px] font-bold text-[#B54708] leading-snug">
-              {t.bdOutsideShiftWindow}
+        {!canOpenCounter ? (
+          <div
+            className={`border rounded-2xl p-5 text-center space-y-2 ${
+              blockReason === 'outside_hours'
+                ? 'bg-[#FFF6ED] border-[#FEDF89] text-[#B54708]'
+                : 'bg-[#FEF3F2] border-[#FECDCA] text-[#B42318]'
+            }`}
+          >
+            {blockReason === 'outside_hours' ? (
+              <Clock className="w-6 h-6 mx-auto" />
+            ) : (
+              <Lock className="w-6 h-6 mx-auto" />
+            )}
+            <p className="text-[14px] font-bold leading-snug">
+              {blockReason === 'final_closed'
+                ? t.bdFinalClosedNoReopen
+                : blockReason === 'paused'
+                  ? t.bdShiftPausedNotice
+                  : t.bdOutsideShiftWindow}
             </p>
           </div>
         ) : (
@@ -176,7 +190,7 @@ export function CounterOpenView({
 
             {error && (
               <p className="text-[12.5px] font-semibold text-[#B42318] text-center">
-                {t.floatCashPlaceholder}
+                {t.floatCashRequiredError}
               </p>
             )}
 

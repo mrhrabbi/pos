@@ -38,8 +38,12 @@ interface SalesViewProps {
   counterSessions: CounterSession[];
   archivedShifts: ClosedShiftRecord[];
   closedToday?: ClosedShiftRecord;
+  isShiftOpen: boolean;
+  shiftBlockReason: 'none' | 'final_closed' | 'paused' | 'outside_hours';
   onSelectSale: (sale: SaleRecord) => void;
   onCloseShift: (record: ClosedShiftRecord) => void;
+  onOpenShift: () => void;
+  onPauseCloseShift: () => void;
 }
 
 export function SalesView({
@@ -55,8 +59,12 @@ export function SalesView({
   counterSessions,
   archivedShifts,
   closedToday,
+  isShiftOpen,
+  shiftBlockReason,
   onSelectSale,
   onCloseShift,
+  onOpenShift,
+  onPauseCloseShift,
 }: SalesViewProps) {
   const t = STRINGS[lang];
   const [subTab, setSubTab] = useState<SalesSubTab>('list');
@@ -172,10 +180,14 @@ export function SalesView({
           refunds={refunds}
           products={products}
           closedToday={closedToday}
+          isShiftOpen={isShiftOpen}
+          shiftBlockReason={shiftBlockReason}
           onCloseShift={(rec) => {
             onCloseShift(rec);
             setViewingReport(rec);
           }}
+          onOpenShift={onOpenShift}
+          onPauseCloseShift={onPauseCloseShift}
           onViewReport={(rec) => setViewingReport(rec)}
         />
       )}

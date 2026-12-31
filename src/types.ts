@@ -171,6 +171,15 @@ export interface ShiftEvent {
   username?: string;
 }
 
+export type ShiftControlStatus = 'open' | 'paused';
+
+export interface ShiftControlState {
+  dateKey: string;
+  status: ShiftControlStatus;
+  updatedAt: string;
+  updatedBy: string;
+}
+
 export interface CounterSession {
   id: string;
   dateKey: string;

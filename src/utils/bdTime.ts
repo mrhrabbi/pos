@@ -2,6 +2,7 @@ import type { Language } from '../types';
 import { toLocalDigits } from '../i18n';
 
 export const BD_TIMEZONE = 'Asia/Dhaka';
+const BD_OFFSET_MS = 6 * 60 * 60 * 1000; // Bangladesh is permanently UTC+6 (no DST)
 export const SHIFT_OPEN_HOUR_BD = 6; // 6:00 AM Bangladesh Time
 export const SHIFT_CLOSE_HOUR_BD = 24; // 12:00 AM (Midnight) Bangladesh Time
 
@@ -12,33 +13,28 @@ export interface BdDateTimeParts {
   hour: number;
   minute: number;
   second: number;
-  dateKey: string; // YYYY-MM-DD in Asia/Dhaka
+  dateKey: string; // YYYY-MM-DD in Asia/Dhaka (UTC+6)
 }
 
+function toSafeDate(input: Date | string = new Date()): Date {
+  const d = typeof input === 'string' ? new Date(input) : input;
+  return Number.isNaN(d.getTime()) ? new Date() : d;
+}
+
+/**
+ * Pure UTC+6 arithmetic — completely immune to browser Intl.DateTimeFormat
+ * locale/hour12/hourCycle quirks across Android, iOS, and Desktop browsers.
+ */
 export function getBdParts(input: Date | string = new Date()): BdDateTimeParts {
-  const date = typeof input === 'string' ? new Date(input) : input;
-  const formatter = new Intl.DateTimeFormat('en-GB', {
-    timeZone: BD_TIMEZONE,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hour12: false,
-  });
+  const date = toSafeDate(input);
+  const bd = new Date(date.getTime() + BD_OFFSET_MS);
 
-  const parts = formatter.formatToParts(date);
-  const read = (type: Intl.DateTimeFormatPartTypes) =>
-    Number(parts.find((p) => p.type === type)?.value ?? 0);
-
-  const year = read('year');
-  const month = read('month');
-  const day = read('day');
-  let hour = read('hour');
-  if (hour === 24) hour = 0;
-  const minute = read('minute');
-  const second = read('second');
+  const year = bd.getUTCFullYear();
+  const month = bd.getUTCMonth() + 1;
+  const day = bd.getUTCDate();
+  const hour = bd.getUTCHours(); // Guaranteed 0..23
+  const minute = bd.getUTCMinutes();
+  const second = bd.getUTCSeconds();
 
   const dateKey = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
   return { year, month, day, hour, minute, second, dateKey };
@@ -53,7 +49,7 @@ export function getBdDateKeyFromIso(iso: string): string {
 }
 
 /**
- * Returns true if current Bangladesh time (Asia/Dhaka) is within
+ * Returns true if Bangladesh time (UTC+6) is within
  * 6:00 AM – 11:59:59 PM (i.e. 6:00 AM to 12:00 AM midnight).
  */
 export function isWithinBdShiftWindow(input: Date | string = new Date()): boolean {
@@ -73,7 +69,9 @@ export function formatBdTime(input: Date | string, lang: Language): string {
           ? 'বিকাল'
           : hour >= 12
             ? 'দুপুর'
-            : 'সকাল'
+            : hour >= 5
+              ? 'সকাল'
+              : 'রাত'
       : hour >= 12
         ? 'PM'
         : 'AM';
