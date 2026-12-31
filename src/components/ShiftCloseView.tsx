@@ -28,6 +28,7 @@ import type {
   StockAuditRow,
   UserRole,
 } from '../types';
+import { formatBdTime, getBdDateKeyFromIso } from '../utils/bdTime';
 
 interface ShiftCloseViewProps {
   lang: Language;
@@ -77,12 +78,12 @@ export function ShiftCloseView({
   );
 
   const todaySales = useMemo(
-    () => sales.filter((s) => s.createdAt.slice(0, 10) === todayKey),
+    () => sales.filter((s) => getBdDateKeyFromIso(s.createdAt) === todayKey),
     [sales, todayKey]
   );
 
   const todayRefunds = useMemo(
-    () => refunds.filter((r) => r.createdAt.slice(0, 10) === todayKey),
+    () => refunds.filter((r) => getBdDateKeyFromIso(r.createdAt) === todayKey),
     [refunds, todayKey]
   );
 
@@ -402,6 +403,17 @@ export function ShiftCloseView({
 
   return (
     <div className="space-y-3">
+      {/* Bangladesh Shift Window Banner */}
+      <div className="rounded-xl bg-[#EFFAF4] border border-[#B7E2C9] px-3 py-2 flex items-start gap-2 text-[12px] text-[#0B6B46]">
+        <Clock className="w-4 h-4 shrink-0 mt-0.5" />
+        <div className="min-w-0 leading-snug">
+          <p className="font-bold">
+            {t.bdShiftWindowLabel} · {formatBdTime(new Date(), lang)}
+          </p>
+          <p className="text-[#3F4A43] mt-0.5">{t.bdShiftWindowNote}</p>
+        </div>
+      </div>
+
       {/* All Cashiers Consolidated Summary */}
       <div className="bg-white border border-[#E2E5DF] rounded-2xl p-3.5 space-y-2.5">
         <div className="flex items-center justify-between gap-2">

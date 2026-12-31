@@ -32,7 +32,9 @@ import type {
   Product,
   RefundRecord,
   SaleRecord,
+  UserProfile,
 } from '../types';
+import { getBdDateKeyFromIso } from '../utils/bdTime';
 import { getActiveOffersForDate } from '../utils/offers';
 
 interface AdminDashboardViewProps {
@@ -44,6 +46,7 @@ interface AdminDashboardViewProps {
   counterSessions: CounterSession[];
   offers: Offer[];
   activeSessions: ActiveSession[];
+  userProfiles: Record<string, UserProfile>;
   onSaveOffer: (offer: Offer) => void;
   onToggleOffer: (offerId: string) => void;
   onDeleteOffer: (offerId: string) => void;
@@ -59,6 +62,7 @@ export function AdminDashboardView({
   counterSessions,
   offers,
   activeSessions,
+  userProfiles,
   onSaveOffer,
   onToggleOffer,
   onDeleteOffer,
@@ -161,10 +165,10 @@ export function AdminDashboardView({
 
   const todayStats = useMemo(() => {
     const todaySales = sales.filter(
-      (s) => s.createdAt.slice(0, 10) === todayKey
+      (s) => getBdDateKeyFromIso(s.createdAt) === todayKey
     );
     const todayRefunds = refunds.filter(
-      (r) => r.createdAt.slice(0, 10) === todayKey
+      (r) => getBdDateKeyFromIso(r.createdAt) === todayKey
     );
     const gross = todaySales.reduce((sum, s) => sum + s.total, 0);
     const refunded = todayRefunds.reduce((sum, r) => sum + r.amount, 0);
@@ -314,23 +318,39 @@ export function AdminDashboardView({
               {auditRows.map((c) => {
                 const isClosed = c.status === 'closed';
                 const diffOk = isClosed && (c.diff ?? 0) === 0;
+                const prof = userProfiles[c.cashierName.toLowerCase()];
+                const cName = prof?.displayName?.trim() || c.cashierName;
+                const cDesig = prof?.designation?.trim() || getRoleLabel(c.role, lang);
                 return (
                   <div key={c.id} className="p-3 space-y-1.5 text-[12px]">
                     <div className="flex items-center justify-between gap-2">
-                      <div className="min-w-0">
-                        <span className="font-bold text-[#111814] text-[13.5px]">
-                          {c.cashierName}
-                        </span>
-                        <span className="ml-1.5 text-[11px] text-[#5B655F]">
-                          {getRoleLabel(c.role, lang)}
-                        </span>
-                        <p className="text-[11px] text-[#6B756F] flex items-center gap-1 tabular-nums">
-                          <Clock className="w-3 h-3" />
-                          <span>
-                            {formatTime(c.openedAt, lang)}
-                            {c.closedAt ? ` → ${formatTime(c.closedAt, lang)}` : ''}
+                      <div className="flex items-center gap-2 min-w-0">
+                        {prof?.photoDataUrl ? (
+                          <img
+                            src={prof.photoDataUrl}
+                            alt={cName}
+                            className="w-8 h-8 rounded-full object-cover border border-[#0B6B46]/30 shrink-0"
+                          />
+                        ) : (
+                          <div className="w-8 h-8 rounded-full bg-[#EFFAF4] text-[#0B6B46] text-[12px] font-bold flex items-center justify-center shrink-0">
+                            {cName.slice(0, 1).toUpperCase()}
+                          </div>
+                        )}
+                        <div className="min-w-0">
+                          <span className="font-bold text-[#111814] text-[13.5px]">
+                            {cName}
                           </span>
-                        </p>
+                          <span className="ml-1.5 text-[11px] text-[#5B655F]">
+                            {cDesig}
+                          </span>
+                          <p className="text-[11px] text-[#6B756F] flex items-center gap-1 tabular-nums">
+                            <Clock className="w-3 h-3" />
+                            <span>
+                              {formatTime(c.openedAt, lang)}
+                              {c.closedAt ? ` → ${formatTime(c.closedAt, lang)}` : ''}
+                            </span>
+                          </p>
+                        </div>
                       </div>
                       <span
                         className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10.5px] font-bold whitespace-nowrap ${
@@ -419,21 +439,39 @@ export function AdminDashboardView({
               (s) => s.username.toLowerCase() === u.username.toLowerCase()
             );
             const isOnline = userSessions.length > 0;
+            const prof = userProfiles[u.username.toLowerCase()];
+            const uName =
+              prof?.displayName?.trim() ||
+              (lang === 'bn' ? u.displayNameBn : u.displayNameEn);
+            const uDesig =
+              prof?.designation?.trim() || getRoleLabel(u.role, lang);
             return (
               <div
                 key={u.username}
                 className="px-3 py-2.5 flex items-center justify-between gap-2 text-[12.5px]"
               >
-                <div className="min-w-0">
-                  <p className="font-bold text-[#111814]">
-                    {lang === 'bn' ? u.displayNameBn : u.displayNameEn}
-                  </p>
-                  <p className="text-[11.5px] text-[#5B655F]">
-                    {getRoleLabel(u.role, lang)}
-                    {isOnline && userSessions[0]
-                      ? ` · ${formatTime(userSessions[0].loginAt, lang)}`
-                      : ''}
-                  </p>
+                <div className="flex items-center gap-2.5 min-w-0">
+                  {prof?.photoDataUrl ? (
+                    <img
+                      src={prof.photoDataUrl}
+                      alt={uName}
+                      className="w-9 h-9 rounded-full object-cover border border-[#0B6B46]/30 shrink-0"
+                    />
+                  ) : (
+                    <div className="w-9 h-9 rounded-full bg-[#EFFAF4] text-[#0B6B46] text-[13px] font-bold flex items-center justify-center shrink-0">
+                      {uName.slice(0, 1).toUpperCase()}
+                    </div>
+                  )}
+                  <div className="min-w-0">
+                    <p className="font-bold text-[#111814] truncate">{uName}</p>
+                    <p className="text-[11.5px] text-[#5B655F] truncate">
+                      {uDesig}
+                      {prof?.phone ? ` · ${prof.phone}` : ''}
+                      {isOnline && userSessions[0]
+                        ? ` · ${formatTime(userSessions[0].loginAt, lang)}`
+                        : ''}
+                    </p>
+                  </div>
                 </div>
 
                 <span

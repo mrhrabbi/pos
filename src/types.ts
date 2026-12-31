@@ -53,6 +53,16 @@ export interface AppUser {
   displayNameEn: string;
 }
 
+export interface UserProfile {
+  username: string;
+  displayName: string;
+  designation: string;
+  phone?: string;
+  address?: string;
+  photoDataUrl?: string;
+  updatedAt: string;
+}
+
 export interface ActiveSession {
   sessionId: string;
   username: string;
