@@ -10,6 +10,7 @@ import {
 import type {
   CashHandoverLog,
   ClosedShiftRecord,
+  CounterSession,
   Language,
   Product,
   RefundRecord,
@@ -34,6 +35,7 @@ interface SalesViewProps {
   products: Product[];
   shiftEventsMap: Record<string, ShiftEvent[]>;
   handoverLogs: CashHandoverLog[];
+  counterSessions: CounterSession[];
   archivedShifts: ClosedShiftRecord[];
   closedToday?: ClosedShiftRecord;
   onSelectSale: (sale: SaleRecord) => void;
@@ -50,6 +52,7 @@ export function SalesView({
   products,
   shiftEventsMap,
   handoverLogs,
+  counterSessions,
   archivedShifts,
   closedToday,
   onSelectSale,
@@ -164,6 +167,7 @@ export function SalesView({
           todayKey={todayKey}
           shiftEventsMap={shiftEventsMap}
           handoverLogs={handoverLogs}
+          counterSessions={counterSessions}
           sales={sales}
           refunds={refunds}
           products={products}

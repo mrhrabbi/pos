@@ -15,6 +15,7 @@ import {
 } from '../i18n';
 import type {
   CashHandoverLog,
+  CounterSession,
   Language,
   RefundRecord,
   SaleRecord,
@@ -26,11 +27,14 @@ interface LogoutCashModalProps {
   username: string;
   role: UserRole;
   todayKey: string;
-  sessionLoginAt: string;
+  counterSession: CounterSession;
   sales: SaleRecord[];
   refunds: RefundRecord[];
   onCancel: () => void;
-  onConfirmLogout: (handover: CashHandoverLog) => void;
+  onConfirmLogout: (
+    handover: CashHandoverLog,
+    closedCounter: CounterSession
+  ) => void;
 }
 
 export function LogoutCashModal({
@@ -38,38 +42,30 @@ export function LogoutCashModal({
   username,
   role,
   todayKey,
-  sessionLoginAt,
+  counterSession,
   sales,
   refunds,
   onCancel,
   onConfirmLogout,
 }: LogoutCashModalProps) {
   const t = STRINGS[lang];
-  const [openingCashInput, setOpeningCashInput] = useState('0');
+  // Opening Float Cash is AUTO-LOCKED from CounterOpenView — ZERO manual editing allowed!
+  const openingFloatCash = counterSession.openingFloatCash;
   const [countedCashInput, setCountedCashInput] = useState('');
 
   const sessionStats = useMemo(() => {
-    const loginMs = new Date(sessionLoginAt).getTime();
+    const openedMs = new Date(counterSession.openedAt).getTime();
 
-    const mySales = sales.filter((s) => {
+    const activeSales = sales.filter((s) => {
       const cashier = (s.cashierName || 'admin').toLowerCase();
       if (cashier !== username.toLowerCase()) return false;
-      const saleMs = new Date(s.createdAt).getTime();
-      return saleMs >= loginMs || s.createdAt.slice(0, 10) === todayKey;
+      return new Date(s.createdAt).getTime() >= openedMs;
     });
-
-    // Strictly this session's sales since login timestamp (falls back cleanly if loginMs equals now)
-    const strictSales = mySales.filter(
-      (s) => new Date(s.createdAt).getTime() >= loginMs
-    );
-    const activeSales = strictSales.length > 0 ? strictSales : mySales.filter(
-      (s) => s.createdAt.slice(0, 10) === todayKey && new Date(s.createdAt).getTime() >= loginMs
-    );
 
     const activeRefunds = refunds.filter((r) => {
       const cashier = (r.cashierName || 'admin').toLowerCase();
       if (cashier !== username.toLowerCase()) return false;
-      return new Date(r.createdAt).getTime() >= loginMs;
+      return new Date(r.createdAt).getTime() >= openedMs;
     });
 
     let grossSales = 0;
@@ -106,12 +102,11 @@ export function LogoutCashModal({
       totalRefunds,
       cashRefunds,
     };
-  }, [sales, refunds, username, sessionLoginAt, todayKey]);
+  }, [sales, refunds, username, counterSession.openedAt]);
 
-  const openingCash = Math.max(0, Math.round(Number(openingCashInput) || 0));
   const expectedCash = Math.max(
     0,
-    openingCash + sessionStats.cashSales - sessionStats.cashRefunds
+    openingFloatCash + sessionStats.cashSales - sessionStats.cashRefunds
   );
   const hasCounted = countedCashInput.trim() !== '';
   const countedCash = hasCounted
@@ -120,23 +115,43 @@ export function LogoutCashModal({
   const diff = hasCounted ? countedCash - expectedCash : 0;
   const isMatched = hasCounted && diff === 0;
 
-  const submitLogout = (overrideByAdmin = false) => {
-    if (!overrideByAdmin && !isMatched) return;
+  // Strict tally rule for ALL cashiers (and Super Admin if a counter was opened!)
+  const handleConfirmClose = () => {
+    if (!isMatched) return;
+    const closedAt = new Date().toISOString();
+
+    const closedCounter: CounterSession = {
+      ...counterSession,
+      status: 'closed',
+      closedAt,
+      orderCount: sessionStats.orderCount,
+      grossSales: sessionStats.grossSales,
+      refundCount: sessionStats.refundCount,
+      totalRefunds: sessionStats.totalRefunds,
+      cashSales: sessionStats.cashSales,
+      cashRefunds: sessionStats.cashRefunds,
+      digitalSales: sessionStats.digitalSales,
+      dueSales: sessionStats.dueSales,
+      expectedCash,
+      countedCash,
+      diff: 0,
+    };
+
     const handover: CashHandoverLog = {
       id: `ho-${Date.now()}`,
       dateKey: todayKey,
       cashierName: username,
-      loginAt: sessionLoginAt,
-      logoutAt: new Date().toISOString(),
+      loginAt: counterSession.openedAt,
+      logoutAt: closedAt,
       sessionSales: sessionStats.grossSales,
       sessionRefunds: sessionStats.totalRefunds,
-      openingCash,
+      openingCash: openingFloatCash,
       expectedCash,
-      countedCash: hasCounted ? countedCash : expectedCash,
-      diff: hasCounted ? diff : 0,
-      overrideByAdmin: overrideByAdmin || undefined,
+      countedCash,
+      diff: 0,
     };
-    onConfirmLogout(handover);
+
+    onConfirmLogout(handover, closedCounter);
   };
 
   return (
@@ -157,10 +172,11 @@ export function LogoutCashModal({
         <div className="px-4 py-3 border-b border-[#E6E9E4] flex items-center justify-between gap-2">
           <div className="min-w-0">
             <h2 className="text-[16.5px] font-bold text-[#111814] truncate">
-              {t.logoutCheckTitle}
+              {t.counterCloseBtn}
             </h2>
             <p className="text-[12px] text-[#5B655F] truncate">
-              {username} ({getRoleLabel(role, lang)}) · {formatTime(sessionLoginAt, lang)}
+              {username} ({getRoleLabel(role, lang)}) ·{' '}
+              {formatTime(counterSession.openedAt, lang)}
             </p>
           </div>
           <button
@@ -174,15 +190,24 @@ export function LogoutCashModal({
         </div>
 
         <div className="flex-1 overflow-y-auto p-4 space-y-3">
-          <p className="text-[12.5px] text-[#525D56] leading-relaxed">
-            {t.logoutCheckSubtitle}
-          </p>
+          <div className="flex items-center gap-1.5 text-[11.5px] font-semibold text-[#0B6B46] bg-[#EFFAF4] border border-[#B7E2C9] rounded-xl px-3 py-1.5">
+            <Lock className="w-3.5 h-3.5 shrink-0" />
+            <span>{t.counterAutoNotice}</span>
+          </div>
 
+          {/* 100% Auto-Generated Read-Only Session Summary */}
           <div className="bg-[#F8F9F7] border border-[#E6E9E4] rounded-2xl p-3 space-y-1.5 text-[13px]">
             <div className="flex justify-between">
-              <span className="text-[#5B655F]">
-                {t.logoutSessionOrders}
+              <span className="text-[#5B655F] font-medium flex items-center gap-1">
+                <Lock className="w-3 h-3 text-[#0B6B46]" />
+                <span>{t.counterFloatLockedLabel}</span>
               </span>
+              <span className="font-bold text-[#111814] tabular-nums">
+                {formatCurrency(openingFloatCash, lang)}
+              </span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-[#5B655F]">{t.logoutSessionOrders}</span>
               <span className="font-bold tabular-nums">
                 {t.ordersCount(sessionStats.orderCount)}
               </span>
@@ -217,7 +242,8 @@ export function LogoutCashModal({
             )}
             <div className="flex justify-between pt-1.5 border-t border-[#E2E5DF]">
               <span className="text-[#B42318] font-medium">
-                {t.logoutSessionRefunds} ({toLocalDigits(sessionStats.refundCount, lang)})
+                {t.logoutSessionRefunds} (
+                {toLocalDigits(sessionStats.refundCount, lang)})
               </span>
               <span className="font-semibold text-[#B42318] tabular-nums">
                 −{formatCurrency(sessionStats.totalRefunds, lang)}
@@ -225,47 +251,30 @@ export function LogoutCashModal({
             </div>
             {sessionStats.cashRefunds > 0 && (
               <div className="flex justify-between text-[12px]">
-                <span className="text-[#B42318]">{t.logoutSessionCashRefunds}</span>
+                <span className="text-[#B42318]">
+                  {t.logoutSessionCashRefunds}
+                </span>
                 <span className="tabular-nums text-[#B42318]">
                   −{formatCurrency(sessionStats.cashRefunds, lang)}
                 </span>
               </div>
             )}
-          </div>
 
-          <div className="grid grid-cols-2 gap-2.5">
-            <div>
-              <label
-                htmlFor="logout-opening-cash"
-                className="block text-[12px] font-semibold text-[#3F4A43] mb-1"
-              >
-                {t.logoutOpeningCash}
-              </label>
-              <input
-                id="logout-opening-cash"
-                type="number"
-                inputMode="numeric"
-                min="0"
-                value={openingCashInput}
-                onChange={(e) => setOpeningCashInput(e.target.value)}
-                className="w-full h-11 px-3 rounded-xl bg-[#F6F7F5] border border-[#DCE0D9] text-[15px] font-semibold tabular-nums focus:outline-none focus:bg-white focus:border-[#0B6B46]"
-              />
-            </div>
-
-            <div className="rounded-xl bg-[#EFFAF4] border border-[#B7E2C9] px-3 py-1.5 flex flex-col justify-center">
-              <span className="text-[11px] font-semibold text-[#0B6B46]">
+            <div className="pt-2 mt-1 border-t border-[#DCE0D9] flex items-center justify-between">
+              <span className="text-[13.5px] font-bold text-[#111814]">
                 {t.logoutExpectedCash}
               </span>
-              <span className="text-[18px] font-bold text-[#0B6B46] tabular-nums leading-tight">
+              <span className="text-[20px] font-bold text-[#0B6B46] tabular-nums">
                 {formatCurrency(expectedCash, lang)}
               </span>
             </div>
           </div>
 
+          {/* ONLY Physical Count Input */}
           <div>
             <label
               htmlFor="logout-counted-cash"
-              className="block text-[12.5px] font-bold text-[#111814] mb-1"
+              className="block text-[13px] font-bold text-[#111814] mb-1"
             >
               {t.logoutCountedCash}
             </label>
@@ -278,7 +287,7 @@ export function LogoutCashModal({
               value={countedCashInput}
               onChange={(e) => setCountedCashInput(e.target.value)}
               placeholder={t.logoutCountedPlaceholder}
-              className="w-full h-12 px-3.5 rounded-xl bg-white border-2 border-[#DCE0D9] text-[18px] font-bold text-[#111814] tabular-nums focus:outline-none focus:border-[#0B6B46]"
+              className="w-full h-12 px-3.5 rounded-xl bg-white border-2 border-[#DCE0D9] text-[19px] font-bold text-[#111814] tabular-nums focus:outline-none focus:border-[#0B6B46]"
             />
           </div>
 
@@ -307,35 +316,23 @@ export function LogoutCashModal({
           )}
         </div>
 
-        <div className="p-3 bg-[#F8F9F7] border-t border-[#E6E9E4] space-y-2">
-          <div className="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              onClick={onCancel}
-              className="h-11 rounded-xl bg-white border border-[#DCE0D9] text-[#111814] text-[14px] font-semibold"
-            >
-              {t.cancel}
-            </button>
-            <button
-              type="button"
-              disabled={!isMatched}
-              onClick={() => submitLogout(false)}
-              className="h-11 rounded-xl bg-[#0B6B46] text-white text-[14px] font-semibold flex items-center justify-center gap-1.5 disabled:opacity-45 disabled:cursor-not-allowed transition-opacity"
-            >
-              <LogOut className="w-4 h-4" />
-              <span>{t.logoutConfirmBtn}</span>
-            </button>
-          </div>
-
-          {role === 'super_admin' && !isMatched && (
-            <button
-              type="button"
-              onClick={() => submitLogout(true)}
-              className="w-full h-9 rounded-xl text-[12px] font-semibold text-[#525D56] hover:bg-[#ECEFE9] transition-colors"
-            >
-              {t.logoutAdminBypass}
-            </button>
-          )}
+        <div className="p-3 bg-[#F8F9F7] border-t border-[#E6E9E4] grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={onCancel}
+            className="h-11 rounded-xl bg-white border border-[#DCE0D9] text-[#111814] text-[14px] font-semibold"
+          >
+            {t.cancel}
+          </button>
+          <button
+            type="button"
+            disabled={!isMatched}
+            onClick={handleConfirmClose}
+            className="h-11 rounded-xl bg-[#0B6B46] text-white text-[14px] font-semibold flex items-center justify-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed transition-opacity"
+          >
+            <LogOut className="w-4 h-4" />
+            <span>{t.logoutConfirmBtn}</span>
+          </button>
         </div>
       </div>
     </div>

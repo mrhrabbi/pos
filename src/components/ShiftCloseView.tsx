@@ -19,6 +19,7 @@ import type {
   CashHandoverLog,
   CashierShiftBreakdown,
   ClosedShiftRecord,
+  CounterSession,
   Language,
   Product,
   RefundRecord,
@@ -35,6 +36,7 @@ interface ShiftCloseViewProps {
   todayKey: string;
   shiftEventsMap: Record<string, ShiftEvent[]>;
   handoverLogs: CashHandoverLog[];
+  counterSessions: CounterSession[];
   sales: SaleRecord[];
   refunds: RefundRecord[];
   products: Product[];
@@ -50,6 +52,7 @@ export function ShiftCloseView({
   todayKey,
   shiftEventsMap,
   handoverLogs,
+  counterSessions,
   sales,
   refunds,
   products,
@@ -58,10 +61,20 @@ export function ShiftCloseView({
   onViewReport,
 }: ShiftCloseViewProps) {
   const t = STRINGS[lang];
-  const [openingCashInput, setOpeningCashInput] = useState('0');
   const [countedCashInput, setCountedCashInput] = useState('');
   const [countedStocks, setCountedStocks] = useState<Record<string, string>>({});
   const [confirming, setConfirming] = useState(false);
+
+  const todayCounters = useMemo(
+    () => counterSessions.filter((c) => c.dateKey === todayKey),
+    [counterSessions, todayKey]
+  );
+
+  // Auto-computed Float Cash across ALL cashier counters today (no manual editing!)
+  const openingCash = useMemo(
+    () => todayCounters.reduce((sum, c) => sum + c.openingFloatCash, 0),
+    [todayCounters]
+  );
 
   const todaySales = useMemo(
     () => sales.filter((s) => s.createdAt.slice(0, 10) === todayKey),
@@ -223,7 +236,6 @@ export function ShiftCloseView({
     };
   }, [todaySales, todayRefunds, allTodayEvents]);
 
-  const openingCash = Math.max(0, Math.round(Number(openingCashInput) || 0));
   const expectedCash = Math.max(
     0,
     openingCash + metrics.cashSales - metrics.cashRefunds
@@ -566,21 +578,19 @@ export function ShiftCloseView({
 
         <div className="grid grid-cols-2 gap-2.5">
           <div>
-            <label
-              htmlFor="shift-opening-cash"
-              className="block text-[12px] font-semibold text-[#3F4A43] mb-1"
+            <span className="flex items-center gap-1 text-[12px] font-semibold text-[#3F4A43] mb-1">
+              <Lock className="w-3 h-3 text-[#0B6B46]" />
+              <span className="truncate">{t.dailyTotalFloat}</span>
+            </span>
+            <div
+              aria-readonly="true"
+              className="w-full h-10 px-3 rounded-xl bg-[#ECEFE9] border border-[#DCE0D9] text-[14.5px] font-bold text-[#525D56] tabular-nums flex items-center justify-between"
             >
-              {t.openingCashLabel}
-            </label>
-            <input
-              id="shift-opening-cash"
-              type="number"
-              inputMode="numeric"
-              min="0"
-              value={openingCashInput}
-              onChange={(e) => setOpeningCashInput(e.target.value)}
-              className="w-full h-10 px-3 rounded-xl bg-[#F6F7F5] border border-[#DCE0D9] text-[14.5px] font-semibold tabular-nums focus:outline-none focus:bg-white focus:border-[#0B6B46]"
-            />
+              <span>{formatCurrency(openingCash, lang)}</span>
+              <span className="text-[9.5px] font-bold text-[#0B6B46] bg-[#E8F6EE] px-1 rounded">
+                {t.stockAutoBadge}
+              </span>
+            </div>
           </div>
           <div>
             <label

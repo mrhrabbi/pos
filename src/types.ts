@@ -161,6 +161,28 @@ export interface ShiftEvent {
   username?: string;
 }
 
+export interface CounterSession {
+  id: string;
+  dateKey: string;
+  cashierName: string;
+  role: UserRole;
+  status: 'open' | 'closed';
+  openedAt: string;
+  closedAt?: string;
+  openingFloatCash: number;
+  orderCount: number;
+  grossSales: number;
+  refundCount: number;
+  totalRefunds: number;
+  cashSales: number;
+  cashRefunds: number;
+  digitalSales: number;
+  dueSales: number;
+  expectedCash: number;
+  countedCash?: number;
+  diff?: number;
+}
+
 export interface CashHandoverLog {
   id: string;
   dateKey: string;

@@ -1,6 +1,10 @@
 import { useMemo, useState, type FormEvent } from 'react';
 import {
+  AlertTriangle,
+  CalendarDays,
   Check,
+  CheckCircle2,
+  Clock,
   ExternalLink,
   Plus,
   Store,
@@ -20,6 +24,7 @@ import {
 import type {
   ActiveSession,
   CategoryId,
+  CounterSession,
   Language,
   Offer,
   OfferDiscountType,
@@ -36,6 +41,7 @@ interface AdminDashboardViewProps {
   products: Product[];
   sales: SaleRecord[];
   refunds: RefundRecord[];
+  counterSessions: CounterSession[];
   offers: Offer[];
   activeSessions: ActiveSession[];
   onSaveOffer: (offer: Offer) => void;
@@ -50,6 +56,7 @@ export function AdminDashboardView({
   products,
   sales,
   refunds,
+  counterSessions,
   offers,
   activeSessions,
   onSaveOffer,
@@ -71,6 +78,86 @@ export function AdminDashboardView({
   const [productId, setProductId] = useState<string>(products[0]?.id ?? '');
   const [validUntil, setValidUntil] = useState('');
   const [copiedUrl, setCopiedUrl] = useState(false);
+  const [auditDate, setAuditDate] = useState(todayKey);
+
+  // Live auto-computed daily counter audit for every cashier on the selected date
+  const auditRows = useMemo(() => {
+    return counterSessions
+      .filter((c) => c.dateKey === auditDate)
+      .map((c) => {
+        if (c.status === 'closed') return c;
+        const startMs = new Date(c.openedAt).getTime();
+        const cSales = sales.filter(
+          (s) =>
+            (s.cashierName || 'admin').toLowerCase() ===
+              c.cashierName.toLowerCase() &&
+            new Date(s.createdAt).getTime() >= startMs
+        );
+        const cRefunds = refunds.filter(
+          (r) =>
+            (r.cashierName || 'admin').toLowerCase() ===
+              c.cashierName.toLowerCase() &&
+            new Date(r.createdAt).getTime() >= startMs
+        );
+        let grossSales = 0;
+        let cashSales = 0;
+        let digitalSales = 0;
+        let dueSales = 0;
+        for (const s of cSales) {
+          grossSales += s.total;
+          if (s.paymentMethod === 'cash') {
+            cashSales += Math.min(s.total, s.received);
+            if (s.received < s.total) dueSales += s.total - s.received;
+          } else if (s.paymentMethod === 'due') {
+            dueSales += s.total;
+          } else {
+            digitalSales += s.total;
+          }
+        }
+        const totalRefunds = cRefunds.reduce((sum, r) => sum + r.amount, 0);
+        const cashRefunds = cRefunds.reduce(
+          (sum, r) => sum + r.cashRefunded,
+          0
+        );
+        const expectedCash = Math.max(
+          0,
+          c.openingFloatCash + cashSales - cashRefunds
+        );
+        return {
+          ...c,
+          orderCount: cSales.length,
+          grossSales,
+          refundCount: cRefunds.length,
+          totalRefunds,
+          cashSales,
+          cashRefunds,
+          digitalSales,
+          dueSales,
+          expectedCash,
+        };
+      })
+      .sort((a, b) => b.openedAt.localeCompare(a.openedAt));
+  }, [counterSessions, auditDate, sales, refunds]);
+
+  const auditTotals = useMemo(() => {
+    return auditRows.reduce(
+      (acc, r) => ({
+        floatCash: acc.floatCash + r.openingFloatCash,
+        grossSales: acc.grossSales + r.grossSales,
+        refunds: acc.refunds + r.totalRefunds,
+        expectedCash: acc.expectedCash + r.expectedCash,
+        countedCash:
+          acc.countedCash + (r.status === 'closed' ? r.countedCash ?? 0 : 0),
+      }),
+      {
+        floatCash: 0,
+        grossSales: 0,
+        refunds: 0,
+        expectedCash: 0,
+        countedCash: 0,
+      }
+    );
+  }, [auditRows]);
 
   const todayStats = useMemo(() => {
     const todaySales = sales.filter(
@@ -179,6 +266,136 @@ export function AdminDashboardView({
           </p>
         </div>
       </div>
+
+      {/* Super Admin Daily Cashier & Counter Audit (100% Auto-Computed) */}
+      <section className="bg-white border border-[#E2E5DF] rounded-2xl p-3.5 space-y-2.5">
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <h3 className="text-[14px] font-bold text-[#111814] flex items-center gap-1.5">
+            <CalendarDays className="w-4 h-4 text-[#0B6B46]" />
+            <span>{t.dailyAuditTitle}</span>
+          </h3>
+          <input
+            type="date"
+            value={auditDate}
+            onChange={(e) => setAuditDate(e.target.value)}
+            aria-label={t.dailyAuditDateLabel}
+            className="h-8 px-2 rounded-lg bg-[#F6F7F5] border border-[#DCE0D9] text-[12px] font-semibold text-[#111814] focus:outline-none focus:border-[#0B6B46]"
+          />
+        </div>
+
+        {auditRows.length === 0 ? (
+          <p className="py-5 text-center text-[12.5px] text-[#6B756F]">
+            {t.dailyAuditEmpty}
+          </p>
+        ) : (
+          <>
+            <div className="grid grid-cols-3 gap-1.5 p-2.5 rounded-xl bg-[#EFFAF4] border border-[#B7E2C9] text-[11px]">
+              <div>
+                <p className="text-[#3F4A43] font-medium">{t.dailyTotalFloat}</p>
+                <p className="font-bold text-[#111814] text-[13px] tabular-nums">
+                  {formatCurrency(auditTotals.floatCash, lang)}
+                </p>
+              </div>
+              <div>
+                <p className="text-[#3F4A43] font-medium">{t.dailyTotalExpected}</p>
+                <p className="font-bold text-[#0B6B46] text-[13px] tabular-nums">
+                  {formatCurrency(auditTotals.expectedCash, lang)}
+                </p>
+              </div>
+              <div className="text-right">
+                <p className="text-[#3F4A43] font-medium">{t.dailyTotalCounted}</p>
+                <p className="font-bold text-[#111814] text-[13px] tabular-nums">
+                  {formatCurrency(auditTotals.countedCash, lang)}
+                </p>
+              </div>
+            </div>
+
+            <div className="divide-y divide-[#ECEFE9] border border-[#ECEFE9] rounded-xl overflow-hidden">
+              {auditRows.map((c) => {
+                const isClosed = c.status === 'closed';
+                const diffOk = isClosed && (c.diff ?? 0) === 0;
+                return (
+                  <div key={c.id} className="p-3 space-y-1.5 text-[12px]">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <span className="font-bold text-[#111814] text-[13.5px]">
+                          {c.cashierName}
+                        </span>
+                        <span className="ml-1.5 text-[11px] text-[#5B655F]">
+                          {getRoleLabel(c.role, lang)}
+                        </span>
+                        <p className="text-[11px] text-[#6B756F] flex items-center gap-1 tabular-nums">
+                          <Clock className="w-3 h-3" />
+                          <span>
+                            {formatTime(c.openedAt, lang)}
+                            {c.closedAt ? ` → ${formatTime(c.closedAt, lang)}` : ''}
+                          </span>
+                        </p>
+                      </div>
+                      <span
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10.5px] font-bold whitespace-nowrap ${
+                          !isClosed
+                            ? 'bg-[#FFF6ED] text-[#B54708]'
+                            : diffOk
+                              ? 'bg-[#E8F6EE] text-[#0B6B46]'
+                              : 'bg-[#FEF3F2] text-[#B42318]'
+                        }`}
+                      >
+                        {!isClosed ? (
+                          t.counterOpenBadge
+                        ) : diffOk ? (
+                          <>
+                            <CheckCircle2 className="w-3 h-3" />
+                            <span>{t.counterClosedBadge}</span>
+                          </>
+                        ) : (
+                          <>
+                            <AlertTriangle className="w-3 h-3" />
+                            <span>{t.mismatchShort}</span>
+                          </>
+                        )}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-x-3 gap-y-0.5 text-[11.5px] pt-1 border-t border-[#F1F3EF] tabular-nums">
+                      <div className="flex justify-between">
+                        <span className="text-[#6B756F]">Float:</span>
+                        <strong className="text-[#111814]">
+                          {formatCurrency(c.openingFloatCash, lang)}
+                        </strong>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-[#6B756F]">{t.todaySales}:</span>
+                        <strong className="text-[#0B6B46]">
+                          {formatCurrency(c.grossSales, lang)}
+                        </strong>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-[#6B756F]">{t.refundBadge}:</span>
+                        <strong className="text-[#B42318]">
+                          −{formatCurrency(c.totalRefunds, lang)}
+                        </strong>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-[#6B756F]">{t.expectedCashLabel.split(' ')[0]}:</span>
+                        <strong className="text-[#111814]">
+                          {formatCurrency(c.expectedCash, lang)}
+                        </strong>
+                      </div>
+                      {isClosed && (
+                        <div className="col-span-2 flex justify-between pt-0.5 text-[#0B6B46] font-bold">
+                          <span>{t.countedCashLabel}:</span>
+                          <span>{formatCurrency(c.countedCash ?? 0, lang)}</span>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </>
+        )}
+      </section>
 
       {/* Simultaneous Active Users & Staff Accounts */}
       <section className="bg-white border border-[#E2E5DF] rounded-2xl p-3.5 space-y-2.5">

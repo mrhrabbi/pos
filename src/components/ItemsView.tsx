@@ -2,6 +2,7 @@ import { useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'rea
 import {
   AlertCircle,
   Camera,
+  Lock,
   Pencil,
   Plus,
   Printer,
@@ -269,7 +270,7 @@ function ProductFormSheet({
     initial ? String(initial.costPrice) : ''
   );
   const [price, setPrice] = useState(initial ? String(initial.price) : '');
-  const [stock, setStock] = useState(initial ? String(initial.stock) : '20');
+  const autoStock = initial ? initial.stock : 0;
   const [barcode, setBarcode] = useState(
     () => initial?.barcode || generateEan13Barcode(existingBarcodes)
   );
@@ -319,7 +320,7 @@ function ProductFormSheet({
     barcode: barcode.trim() || generateEan13Barcode(existingBarcodes),
     unitBn: currentUnit.bn,
     unitEn: currentUnit.en,
-    stock: Math.max(0, Math.round(Number(stock) || 0)),
+    stock: autoStock,
     imageUrl,
     artwork: initial?.artwork ?? 'generic',
   });
@@ -588,23 +589,26 @@ function ProductFormSheet({
               </select>
             </div>
             <div>
-              <label
-                htmlFor="item-stock"
-                className="block text-[12.5px] font-semibold text-[#3F4A43] mb-1"
+              <span className="flex items-center gap-1 text-[12.5px] font-semibold text-[#3F4A43] mb-1">
+                <span>{t.stock}</span>
+                <span className="px-1 py-0.2 rounded bg-[#EFFAF4] text-[#0B6B46] text-[9.5px] font-bold">
+                  {t.stockAutoBadge}
+                </span>
+              </span>
+              <div
+                aria-readonly="true"
+                className="w-full h-10 px-2.5 rounded-xl bg-[#ECEFE9] border border-[#DCE0D9] text-[14px] font-bold text-[#525D56] tabular-nums flex items-center justify-between"
               >
-                {t.stock}
-              </label>
-              <input
-                id="item-stock"
-                type="number"
-                inputMode="numeric"
-                min="0"
-                value={stock}
-                onChange={(e) => setStock(e.target.value)}
-                className="w-full h-10 px-2.5 rounded-xl bg-[#F6F7F5] border border-[#DCE0D9] text-[14px] font-semibold text-[#111814] tabular-nums focus:outline-none focus:bg-white focus:border-[#0B6B46]"
-              />
+                <span>{toLocalDigits(autoStock, lang)}</span>
+                <Lock className="w-3.5 h-3.5 text-[#8A948D]" />
+              </div>
             </div>
           </div>
+
+          <p className="text-[11.5px] text-[#5B655F] flex items-center gap-1.5 -mt-2 px-0.5">
+            <Lock className="w-3 h-3 shrink-0 text-[#0B6B46]" />
+            <span>{initial ? t.stockAutoEditHint : t.stockNewZeroHint}</span>
+          </p>
 
           <div className="p-3 rounded-2xl bg-[#F8F9F7] border border-[#E2E5DF] space-y-2.5">
             <div className="flex items-center justify-between gap-2">

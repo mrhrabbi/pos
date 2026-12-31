@@ -5,6 +5,7 @@ import { BarcodeScannerModal } from './components/BarcodeScannerModal';
 import { BottomNav } from './components/BottomNav';
 import { BrandLogo } from './components/BrandLogo';
 import { CartSheet } from './components/CartSheet';
+import { CounterOpenView } from './components/CounterOpenView';
 import { ItemsView } from './components/ItemsView';
 import { LanguageToggle } from './components/LanguageToggle';
 import { LoginView } from './components/LoginView';
@@ -26,6 +27,7 @@ import type {
   CartItem,
   CashHandoverLog,
   ClosedShiftRecord,
+  CounterSession,
   Language,
   Offer,
   PaymentMethod,
@@ -64,6 +66,8 @@ const KEYS = {
   role: 'mir_store_auth_role',
   sessionId: 'mir_store_tab_session_id',
   sessionLoginAt: 'mir_store_tab_login_at',
+  counterId: 'mir_store_tab_counter_id',
+  adminSkipCounter: 'mir_store_tab_admin_skip',
   lang: 'mir_store_lang',
   products: 'mir_store_products_v1',
   sales: 'mir_store_sales_v1',
@@ -74,6 +78,7 @@ const KEYS = {
   storeOnly: 'mir_store_only_mode',
   shiftEvents: 'mir_store_shift_events_v1',
   handovers: 'mir_store_handovers_v1',
+  counters: 'mir_store_counter_sessions_v1',
   archive: 'mir_store_shift_archive_v1',
   offers: 'mir_store_offers_v1',
   activeSessions: 'mir_store_active_sessions_v1',
@@ -192,6 +197,23 @@ export function App() {
   const [handoverLogs, setHandoverLogs] = useState<CashHandoverLog[]>(() =>
     readStorage<CashHandoverLog[]>(KEYS.handovers, [])
   );
+  const [counterSessions, setCounterSessions] = useState<CounterSession[]>(() =>
+    readStorage<CounterSession[]>(KEYS.counters, [])
+  );
+  const [activeCounterId, setActiveCounterId] = useState<string | null>(() => {
+    try {
+      return sessionStorage.getItem(KEYS.counterId) || null;
+    } catch {
+      return null;
+    }
+  });
+  const [adminSkippedCounter, setAdminSkippedCounter] = useState<boolean>(() => {
+    try {
+      return sessionStorage.getItem(KEYS.adminSkipCounter) === '1';
+    } catch {
+      return false;
+    }
+  });
   const [archivedShifts, setArchivedShifts] = useState<ClosedShiftRecord[]>(
     () => readStorage<ClosedShiftRecord[]>(KEYS.archive, [])
   );
@@ -203,6 +225,20 @@ export function App() {
   );
 
   const todayKey = getTodayKey();
+
+  const activeCounter = useMemo<CounterSession | null>(() => {
+    if (!activeCounterId) return null;
+    return (
+      counterSessions.find(
+        (c) => c.id === activeCounterId && c.status === 'open'
+      ) ?? null
+    );
+  }, [counterSessions, activeCounterId]);
+
+  const needsCounterOpen =
+    isAuthenticated &&
+    !activeCounter &&
+    !(currentRole === 'super_admin' && adminSkippedCounter);
 
   // Day-level Final Shift Close lock (once per day across all cashiers)
   const closedToday = useMemo(
@@ -291,6 +327,11 @@ export function App() {
           case KEYS.handovers:
             setHandoverLogs(
               e.newValue ? (JSON.parse(e.newValue) as CashHandoverLog[]) : []
+            );
+            break;
+          case KEYS.counters:
+            setCounterSessions(
+              e.newValue ? (JSON.parse(e.newValue) as CounterSession[]) : []
             );
             break;
           case KEYS.archive:
@@ -455,6 +496,15 @@ export function App() {
   useEffect(() => {
     if (isHydratingFromStorage.current) return;
     try {
+      localStorage.setItem(KEYS.counters, JSON.stringify(counterSessions));
+    } catch {
+      // Ignore
+    }
+  }, [counterSessions]);
+
+  useEffect(() => {
+    if (isHydratingFromStorage.current) return;
+    try {
       localStorage.setItem(KEYS.shiftEvents, JSON.stringify(shiftEventsMap));
     } catch {
       // Ignore
@@ -589,6 +639,7 @@ export function App() {
   const scanner = useBarcodeScanner({
     enabled:
       isAuthenticated &&
+      !needsCounterOpen &&
       route === 'login' &&
       (activeTab === 'pos' || activeTab === 'receive') &&
       !cartOpen &&
@@ -654,6 +705,8 @@ export function App() {
       sessionStorage.setItem(KEYS.role, user.role);
       sessionStorage.setItem(KEYS.sessionId, newSessionId);
       sessionStorage.setItem(KEYS.sessionLoginAt, loginAt);
+      sessionStorage.removeItem(KEYS.counterId);
+      sessionStorage.removeItem(KEYS.adminSkipCounter);
     } catch {
       // Ignore
     }
@@ -661,16 +714,58 @@ export function App() {
     setSessionLoginAt(loginAt);
     setCurrentUser(user.username);
     setCurrentRole(user.role);
+    setActiveCounterId(null);
+    setAdminSkippedCounter(false);
     setActiveTab('pos');
     setIsAuthenticated(true);
     openLoginRoute();
     appendShiftEvent(user.username, 'login');
   };
 
-  const handleCompleteLogout = (handover: CashHandoverLog) => {
-    appendShiftEvent(currentUser, 'logout');
-    setHandoverLogs((prev) => [handover, ...prev]);
+  const handleOpenCounter = (openingFloatCash: number) => {
+    const openedAt = new Date().toISOString();
+    const newCounter: CounterSession = {
+      id: `cnt-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      dateKey: getTodayKey(),
+      cashierName: currentUser,
+      role: currentRole,
+      status: 'open',
+      openedAt,
+      openingFloatCash,
+      orderCount: 0,
+      grossSales: 0,
+      refundCount: 0,
+      totalRefunds: 0,
+      cashSales: 0,
+      cashRefunds: 0,
+      digitalSales: 0,
+      dueSales: 0,
+      expectedCash: openingFloatCash,
+    };
+    try {
+      sessionStorage.setItem(KEYS.counterId, newCounter.id);
+      sessionStorage.removeItem(KEYS.adminSkipCounter);
+    } catch {
+      // Ignore
+    }
+    setCounterSessions((prev) => [newCounter, ...prev]);
+    setActiveCounterId(newCounter.id);
+    setAdminSkippedCounter(false);
+    setActiveTab('pos');
+  };
 
+  const handleSkipCounterForAdmin = () => {
+    try {
+      sessionStorage.setItem(KEYS.adminSkipCounter, '1');
+    } catch {
+      // Ignore
+    }
+    setAdminSkippedCounter(true);
+    setActiveTab('dash');
+  };
+
+  const handleForceLogoutNoCounter = useCallback(() => {
+    appendShiftEvent(currentUser, 'logout');
     const remaining = pruneSessions(
       readStorage<ActiveSession[]>(KEYS.activeSessions, [])
     ).filter((s) => s.sessionId !== tabSessionId);
@@ -680,16 +775,39 @@ export function App() {
       sessionStorage.removeItem(KEYS.user);
       sessionStorage.removeItem(KEYS.role);
       sessionStorage.removeItem(KEYS.sessionLoginAt);
+      sessionStorage.removeItem(KEYS.counterId);
+      sessionStorage.removeItem(KEYS.adminSkipCounter);
     } catch {
       // Ignore
     }
     setActiveSessions(remaining);
+    setActiveCounterId(null);
+    setAdminSkippedCounter(false);
     setLogoutModalOpen(false);
     setCartOpen(false);
     setCameraScanOpen(false);
     setActiveReceipt(null);
     setSerialPrintData(null);
     setIsAuthenticated(false);
+  }, [appendShiftEvent, currentUser, tabSessionId]);
+
+  const handleLogoutClick = () => {
+    if (activeCounter) {
+      setLogoutModalOpen(true);
+    } else {
+      handleForceLogoutNoCounter();
+    }
+  };
+
+  const handleCompleteLogout = (
+    handover: CashHandoverLog,
+    closedCounter: CounterSession
+  ) => {
+    setHandoverLogs((prev) => [handover, ...prev]);
+    setCounterSessions((prev) =>
+      prev.map((c) => (c.id === closedCounter.id ? closedCounter : c))
+    );
+    handleForceLogoutNoCounter();
   };
 
   const handleCloseShift = (record: ClosedShiftRecord) => {
@@ -829,6 +947,10 @@ export function App() {
   }) => {
     if (closedToday) {
       setToast(t.shiftClosedLockedSell);
+      return;
+    }
+    if (!activeCounter) {
+      setToast(t.counterRequiredForPos);
       return;
     }
     const subtotal = cartSubtotal;
@@ -1051,6 +1173,18 @@ export function App() {
           onLoginSuccess={handleLogin}
           onOpenOnlineShop={openOnlineShop}
         />
+      ) : needsCounterOpen ? (
+        <CounterOpenView
+          lang={lang}
+          username={currentUser}
+          role={currentRole}
+          onChangeLang={setLang}
+          onOpenCounter={handleOpenCounter}
+          onSkipToDashboard={
+            currentRole === 'super_admin' ? handleSkipCounterForAdmin : undefined
+          }
+          onCancelLogout={handleForceLogoutNoCounter}
+        />
       ) : (
         <>
           <header className="sticky top-0 z-30 h-[54px] px-3 bg-white/95 backdrop-blur-md border-b border-[#E2E5DF] flex items-center justify-between gap-2 no-print">
@@ -1062,6 +1196,9 @@ export function App() {
                 </span>
                 <span className="block text-[10px] leading-none font-semibold text-[#0B6B46] truncate">
                   {currentUser} · {getRoleLabel(currentRole, lang)}
+                  {activeCounter
+                    ? ` · Float ${formatCurrency(activeCounter.openingFloatCash, lang)}`
+                    : ''}
                 </span>
               </div>
             </div>
@@ -1079,9 +1216,9 @@ export function App() {
               <LanguageToggle lang={lang} onChange={setLang} />
               <button
                 type="button"
-                onClick={() => setLogoutModalOpen(true)}
-                aria-label={t.logout}
-                title={t.logout}
+                onClick={handleLogoutClick}
+                aria-label={activeCounter ? t.counterCloseBtn : t.logout}
+                title={activeCounter ? t.counterCloseBtn : t.logout}
                 className="w-9 h-9 -mr-1 flex items-center justify-center rounded-xl text-[#525D56] hover:text-[#111814] hover:bg-[#F3F4F1] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0B6B46]"
               >
                 <LogOut className="w-[18px] h-[18px]" />
@@ -1090,7 +1227,28 @@ export function App() {
           </header>
 
           <main className="flex-1 no-print">
-            {activeTab === 'pos' && (
+            {activeTab === 'pos' && !activeCounter && (
+              <div className="p-5 flex flex-col items-center justify-center text-center min-h-[55vh] space-y-3">
+                <p className="text-[14.5px] font-semibold text-[#3F4A43]">
+                  {t.counterRequiredForPos}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    try {
+                      sessionStorage.removeItem(KEYS.adminSkipCounter);
+                    } catch {
+                      // Ignore
+                    }
+                    setAdminSkippedCounter(false);
+                  }}
+                  className="h-11 px-5 rounded-xl bg-[#0B6B46] text-white text-[14px] font-bold"
+                >
+                  {t.openCounterBtn}
+                </button>
+              </div>
+            )}
+            {activeTab === 'pos' && activeCounter && (
               <PosGridView
                 lang={lang}
                 currentUser={currentUser}
@@ -1137,6 +1295,7 @@ export function App() {
                 products={products}
                 shiftEventsMap={shiftEventsMap}
                 handoverLogs={handoverLogs}
+                counterSessions={counterSessions}
                 archivedShifts={archivedShifts}
                 closedToday={closedToday}
                 onSelectSale={(sale) =>
@@ -1164,6 +1323,7 @@ export function App() {
                 products={products}
                 sales={sales}
                 refunds={refunds}
+                counterSessions={counterSessions}
                 offers={offers}
                 activeSessions={activeSessions}
                 onSaveOffer={handleSaveOffer}
@@ -1226,13 +1386,13 @@ export function App() {
             />
           )}
 
-          {logoutModalOpen && (
+          {logoutModalOpen && activeCounter && (
             <LogoutCashModal
               lang={lang}
               username={currentUser}
               role={currentRole}
               todayKey={todayKey}
-              sessionLoginAt={sessionLoginAt}
+              counterSession={activeCounter}
               sales={sales}
               refunds={refunds}
               onCancel={() => setLogoutModalOpen(false)}
